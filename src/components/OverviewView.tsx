@@ -6,6 +6,7 @@ import {
   BarChart,
   CartesianGrid,
   Cell,
+  LabelList,
   Pie,
   PieChart,
   ResponsiveContainer,
@@ -30,8 +31,35 @@ interface OverviewViewProps {
 
 const BLUE = '#4285F4';
 const ORANGE = '#F59E0B';
-const OTHER_GRAY = '#CBD5E1';
+const RED = '#EF4444';
 const PAGE_SIZE = 9;
+
+const AGE_GROUP_ORDER = [
+  'Under 18',
+  '18–29',
+  '30–39',
+  '40–49',
+  '50–59',
+  '60–69',
+  '70+',
+  'Not recorded',
+] as const;
+
+type AgeGroupLabel = (typeof AGE_GROUP_ORDER)[number];
+
+function getAgeGroup(rawAge: unknown): AgeGroupLabel {
+  const s = String(rawAge ?? '').trim();
+  if (!s) return 'Not recorded';
+  const n = Number(s);
+  if (!Number.isFinite(n) || n < 0) return 'Not recorded';
+  if (n < 18) return 'Under 18';
+  if (n < 30) return '18–29';
+  if (n < 40) return '30–39';
+  if (n < 50) return '40–49';
+  if (n < 60) return '50–59';
+  if (n < 70) return '60–69';
+  return '70+';
+}
 
 function isRedFlagRow(r: SheetRow): boolean {
   const status = String(r['Red Flag Status'] ?? r.Red_Flag_Status ?? '').toLowerCase();
@@ -66,6 +94,8 @@ export function OverviewView({
   const [sexFilter, setSexFilter] = useState('All');
   const [redFlagFilter, setRedFlagFilter] = useState<'All' | 'Red Flag' | 'Non-Red Flag'>('All');
   const [severityFilter, setSeverityFilter] = useState('All');
+  const [ageGroupFilter, setAgeGroupFilter] = useState<string>('All');
+  const [ageChartMode, setAgeChartMode] = useState<'groups' | 'exact'>('groups');
   const [tableSearch, setTableSearch] = useState('');
   const [page, setPage] = useState(0);
 
@@ -106,12 +136,15 @@ export function OverviewView({
       if (severityFilter !== 'All' && String(p.Severity ?? '').trim() !== severityFilter) {
         return false;
       }
+      if (ageGroupFilter !== 'All' && getAgeGroup(p.Age) !== ageGroupFilter) {
+        return false;
+      }
       const rf = isRedFlagRow(p);
       if (redFlagFilter === 'Red Flag' && !rf) return false;
       if (redFlagFilter === 'Non-Red Flag' && rf) return false;
       return true;
     });
-  }, [patients, diagnosisFilter, sexFilter, severityFilter, redFlagFilter]);
+  }, [patients, diagnosisFilter, sexFilter, severityFilter, ageGroupFilter, redFlagFilter]);
 
   const redFlagPatients = useMemo(
     () => filteredPatients.filter(isRedFlagRow),
@@ -177,23 +210,82 @@ export function OverviewView({
       .sort((a, b) => order(a.name) - order(b.name) || b.value - a.value);
   }, [filteredPatients]);
 
-  // Age horizontal bar chart: top 11 individual ages + "Others" gray bar
-  const ageBarData = useMemo(() => {
-    const map = new Map<string, number>();
+  // Strictly ordered clinical age-group breakdown split by Red Flag status (no giant "Others" bar)
+  const ageGroupData = useMemo(() => {
+    const counts = new Map<AgeGroupLabel, { nonRedFlag: number; redFlag: number }>();
+    AGE_GROUP_ORDER.forEach((label) => counts.set(label, { nonRedFlag: 0, redFlag: 0 }));
+
+    filteredPatients.forEach((p) => {
+      const grp = getAgeGroup(p.Age);
+      const bucket = counts.get(grp)!;
+      if (isRedFlagRow(p)) bucket.redFlag += 1;
+      else bucket.nonRedFlag += 1;
+    });
+
+    return AGE_GROUP_ORDER.map((label) => {
+      const b = counts.get(label)!;
+      const total = b.nonRedFlag + b.redFlag;
+      return {
+        label,
+        nonRedFlag: b.nonRedFlag,
+        redFlag: b.redFlag,
+        total,
+        pct: filteredPatients.length ? ((total / filteredPatients.length) * 100).toFixed(1) : '0.0',
+      };
+    }).filter((entry) => {
+      if (entry.label === 'Under 18' || entry.label === 'Not recorded') {
+        return entry.total > 0;
+      }
+      return true;
+    });
+  }, [filteredPatients]);
+
+  // Exact numeric ages sorted strictly ascending (optional toggle view, no "Others" bucket)
+  const exactAgeData = useMemo(() => {
+    const map = new Map<number, { age: number; nonRedFlag: number; redFlag: number }>();
     filteredPatients.forEach((p) => {
       const raw = String(p.Age ?? '').trim();
-      if (!raw) return;
-      map.set(raw, (map.get(raw) || 0) + 1);
+      const n = Number(raw);
+      if (!raw || !Number.isFinite(n) || n < 0) return;
+      const entry = map.get(n) ?? { age: n, nonRedFlag: 0, redFlag: 0 };
+      if (isRedFlagRow(p)) entry.redFlag += 1;
+      else entry.nonRedFlag += 1;
+      map.set(n, entry);
     });
-    const sorted = Array.from(map.entries())
-      .map(([age, count]) => ({ age, count, isOther: false }))
-      .sort((a, b) => b.count - a.count || Number(a.age) - Number(b.age));
+    return Array.from(map.values())
+      .sort((a, b) => a.age - b.age)
+      .map((entry) => {
+        const total = entry.nonRedFlag + entry.redFlag;
+        return {
+          label: String(entry.age),
+          nonRedFlag: entry.nonRedFlag,
+          redFlag: entry.redFlag,
+          total,
+          pct: filteredPatients.length ? ((total / filteredPatients.length) * 100).toFixed(1) : '0.0',
+        };
+      });
+  }, [filteredPatients]);
 
-    const maxIndividual = 11;
-    if (sorted.length <= maxIndividual) return sorted;
-    const top = sorted.slice(0, maxIndividual);
-    const othersCount = sorted.slice(maxIndividual).reduce((sum, x) => sum + x.count, 0);
-    return [...top, { age: 'Others', count: othersCount, isOther: true }];
+  const ageSummary = useMemo(() => {
+    const nums = filteredPatients
+      .map((p) => {
+        const raw = String(p.Age ?? '').trim();
+        const n = Number(raw);
+        return raw && Number.isFinite(n) && n >= 0 ? n : null;
+      })
+      .filter((n): n is number => n !== null)
+      .sort((a, b) => a - b);
+
+    if (nums.length === 0) return null;
+    const mean = nums.reduce((sum, x) => sum + x, 0) / nums.length;
+    const mid = Math.floor(nums.length / 2);
+    const median = nums.length % 2 === 0 ? (nums[mid - 1] + nums[mid]) / 2 : nums[mid];
+    return {
+      mean: mean.toFixed(1),
+      median: Number.isInteger(median) ? String(median) : median.toFixed(1),
+      min: nums[0],
+      max: nums[nums.length - 1],
+    };
   }, [filteredPatients]);
 
   const regionCounts = useMemo<[string, number][]>(() => {
@@ -221,13 +313,15 @@ export function OverviewView({
     diagnosisFilter !== 'All' ||
     sexFilter !== 'All' ||
     redFlagFilter !== 'All' ||
-    severityFilter !== 'All';
+    severityFilter !== 'All' ||
+    ageGroupFilter !== 'All';
 
   const resetFilters = () => {
     setDiagnosisFilter('All');
     setSexFilter('All');
     setRedFlagFilter('All');
     setSeverityFilter('All');
+    setAgeGroupFilter('All');
     setTableSearch('');
     setPage(0);
   };
@@ -321,6 +415,19 @@ export function OverviewView({
                 </option>
               ))}
             </select>
+          )}
+
+          {ageGroupFilter !== 'All' && (
+            <button
+              type="button"
+              onClick={() => {
+                setAgeGroupFilter('All');
+                setPage(0);
+              }}
+              className="rounded-lg border border-blue-200 bg-blue-50 px-2.5 py-1.5 text-xs font-semibold text-blue-800 transition hover:bg-blue-100 dark:border-blue-900 dark:bg-blue-950/50 dark:text-blue-200"
+            >
+              Age: {ageGroupFilter} ×
+            </button>
           )}
 
           {hasFilters && (
@@ -627,48 +734,175 @@ export function OverviewView({
               </div>
 
               <div className="lg:col-span-7">
-                <div className="mb-2 flex items-center gap-1.5 text-[11px] font-medium text-slate-600 dark:text-slate-300">
-                  <span className="inline-block h-2.5 w-3.5 rounded-[2px] bg-[#4285F4]" />
-                  Record Count by Age
+                <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <div className="flex flex-wrap items-center gap-2 text-xs font-semibold text-slate-700 dark:text-slate-200">
+                      <span>Record Count by Age {ageChartMode === 'groups' ? 'Group' : '(Exact)'}</span>
+                      <span className="inline-flex items-center gap-1 text-[10px] font-medium text-slate-500 dark:text-slate-400">
+                        <span className="inline-block h-2.5 w-2.5 rounded-[2px] bg-[#4285F4]" />
+                        Non-red flag
+                      </span>
+                      <span className="inline-flex items-center gap-1 text-[10px] font-medium text-slate-500 dark:text-slate-400">
+                        <span className="inline-block h-2.5 w-2.5 rounded-[2px] bg-[#EF4444]" />
+                        Red flag
+                      </span>
+                    </div>
+                    {ageSummary && (
+                      <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[10px] text-slate-500 tabular-nums dark:text-slate-400">
+                        <span className="rounded-md bg-slate-100 px-1.5 py-0.5 font-medium text-slate-700 dark:bg-slate-800 dark:text-slate-300">
+                          Mean {ageSummary.mean} yrs
+                        </span>
+                        <span className="rounded-md bg-slate-100 px-1.5 py-0.5 font-medium text-slate-700 dark:bg-slate-800 dark:text-slate-300">
+                          Median {ageSummary.median} yrs
+                        </span>
+                        <span className="rounded-md bg-slate-100 px-1.5 py-0.5 font-medium text-slate-700 dark:bg-slate-800 dark:text-slate-300">
+                          Range {ageSummary.min}–{ageSummary.max}
+                        </span>
+                        {ageChartMode === 'groups' && (
+                          <span className="hidden text-slate-400 sm:inline">
+                            · Click a bar to filter
+                          </span>
+                        )}
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="inline-flex rounded-lg border border-slate-200 bg-slate-50 p-0.5 text-[11px] dark:border-slate-700 dark:bg-slate-800">
+                    <button
+                      type="button"
+                      onClick={() => setAgeChartMode('groups')}
+                      className={`rounded-md px-2.5 py-1 font-semibold transition ${
+                        ageChartMode === 'groups'
+                          ? 'bg-white text-blue-700 shadow-xs dark:bg-slate-900 dark:text-blue-300'
+                          : 'text-slate-500 hover:text-slate-700 dark:text-slate-400 dark:hover:text-slate-200'
+                      }`}
+                    >
+                      Age groups
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setAgeChartMode('exact')}
+                      className={`rounded-md px-2.5 py-1 font-semibold transition ${
+                        ageChartMode === 'exact'
+                          ? 'bg-white text-blue-700 shadow-xs dark:bg-slate-900 dark:text-blue-300'
+                          : 'text-slate-500 hover:text-slate-700 dark:text-slate-400 dark:hover:text-slate-200'
+                      }`}
+                    >
+                      Exact ages
+                    </button>
+                  </div>
                 </div>
-                <div className="h-72 w-full">
+
+                <div className="h-64 w-full">
                   <ResponsiveContainer width="100%" height="100%">
                     <BarChart
-                      data={ageBarData}
-                      layout="vertical"
-                      margin={{ top: 4, right: 18, left: 6, bottom: 4 }}
+                      data={ageChartMode === 'groups' ? ageGroupData : exactAgeData}
+                      margin={{ top: 20, right: 12, left: -18, bottom: 4 }}
+                      onClick={(state) => {
+                        if (ageChartMode !== 'groups' || !state?.activeLabel) return;
+                        const clicked = String(state.activeLabel);
+                        setAgeGroupFilter((prev) => (prev === clicked ? 'All' : clicked));
+                        setPage(0);
+                      }}
+                      className={ageChartMode === 'groups' ? 'cursor-pointer' : ''}
                     >
-                      <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" horizontal={false} />
+                      <defs>
+                        <linearGradient id="ageBlueGrad" x1="0" y1="0" x2="0" y2="1">
+                          <stop offset="0%" stopColor={BLUE} stopOpacity={1} />
+                          <stop offset="100%" stopColor="#2563EB" stopOpacity={0.82} />
+                        </linearGradient>
+                        <linearGradient id="ageRedGrad" x1="0" y1="0" x2="0" y2="1">
+                          <stop offset="0%" stopColor={RED} stopOpacity={1} />
+                          <stop offset="100%" stopColor="#DC2626" stopOpacity={0.85} />
+                        </linearGradient>
+                      </defs>
+                      <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" vertical={false} />
                       <XAxis
-                        type="number"
-                        allowDecimals={false}
-                        tick={{ fontSize: 10, fill: '#64748b' }}
+                        dataKey="label"
+                        tick={{ fontSize: ageChartMode === 'groups' ? 11 : 9.5, fill: '#64748b' }}
                         axisLine={{ stroke: '#cbd5e1' }}
                         tickLine={false}
+                        interval={ageChartMode === 'groups' ? 0 : 'preserveStartEnd'}
                       />
                       <YAxis
-                        type="category"
-                        dataKey="age"
-                        width={46}
-                        tick={{ fontSize: 10.5, fill: '#475569' }}
+                        allowDecimals={false}
+                        tick={{ fontSize: 10.5, fill: '#64748b' }}
                         axisLine={false}
                         tickLine={false}
                       />
                       <Tooltip
-                        formatter={(value: unknown) => [String(value), 'Record Count']}
-                        contentStyle={{
-                          borderRadius: '0.5rem',
-                          border: '1px solid #cbd5e1',
-                          fontSize: '12px',
+                        cursor={{ fill: 'rgba(66, 133, 244, 0.08)' }}
+                        content={({ active, payload }) => {
+                          if (!active || !payload || payload.length === 0) return null;
+                          const row = payload[0].payload as {
+                            label: string;
+                            nonRedFlag: number;
+                            redFlag: number;
+                            total: number;
+                            pct: string;
+                          };
+                          const rfRate = row.total
+                            ? ((row.redFlag / row.total) * 100).toFixed(0)
+                            : '0';
+                          return (
+                            <div className="rounded-xl border border-slate-200 bg-white p-3 text-xs shadow-lg dark:border-slate-700 dark:bg-slate-900">
+                              <div className="font-bold text-slate-900 dark:text-white">
+                                {ageChartMode === 'groups' ? `Age ${row.label}` : `Age ${row.label} yrs`}
+                              </div>
+                              <div className="mt-1.5 space-y-1 text-[11px] tabular-nums">
+                                <div className="flex items-center justify-between gap-4">
+                                  <span className="text-slate-500 dark:text-slate-400">Total cases</span>
+                                  <span className="font-semibold text-slate-900 dark:text-white">
+                                    {row.total} ({row.pct}%)
+                                  </span>
+                                </div>
+                                <div className="flex items-center justify-between gap-4">
+                                  <span className="flex items-center gap-1.5 text-slate-600 dark:text-slate-300">
+                                    <span className="h-2 w-2 rounded-full bg-[#4285F4]" />
+                                    Non-red flag
+                                  </span>
+                                  <span className="font-semibold text-blue-700 dark:text-blue-300">
+                                    {row.nonRedFlag}
+                                  </span>
+                                </div>
+                                <div className="flex items-center justify-between gap-4">
+                                  <span className="flex items-center gap-1.5 text-slate-600 dark:text-slate-300">
+                                    <span className="h-2 w-2 rounded-full bg-[#EF4444]" />
+                                    Red flag
+                                  </span>
+                                  <span className="font-semibold text-red-600 dark:text-red-400">
+                                    {row.redFlag} ({rfRate}%)
+                                  </span>
+                                </div>
+                              </div>
+                            </div>
+                          );
                         }}
                       />
-                      <Bar dataKey="count" radius={[0, 2, 2, 0]} barSize={13}>
-                        {ageBarData.map((entry) => (
-                          <Cell
-                            key={entry.age}
-                            fill={entry.isOther ? OTHER_GRAY : BLUE}
+                      <Bar
+                        dataKey="nonRedFlag"
+                        stackId="age"
+                        fill="url(#ageBlueGrad)"
+                        maxBarSize={ageChartMode === 'groups' ? 54 : 18}
+                        radius={[0, 0, 0, 0]}
+                      />
+                      <Bar
+                        dataKey="redFlag"
+                        stackId="age"
+                        fill="url(#ageRedGrad)"
+                        maxBarSize={ageChartMode === 'groups' ? 54 : 18}
+                        radius={[6, 6, 0, 0]}
+                      >
+                        {ageChartMode === 'groups' && (
+                          <LabelList
+                            dataKey="total"
+                            position="top"
+                            fill="#475569"
+                            fontSize={11}
+                            fontWeight={600}
+                            formatter={(v: unknown) => (Number(v) > 0 ? String(v) : '')}
                           />
-                        ))}
+                        )}
                       </Bar>
                     </BarChart>
                   </ResponsiveContainer>
