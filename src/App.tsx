@@ -331,6 +331,7 @@ export default function App() {
           <OverviewView
             patients={clinicData.patients}
             casesTab={casesTab}
+            casesWarning={clinicData.casesWarning}
             doctorsCount={clinicData.doctors.length}
             reports={clinicData.reports}
             syncedAt={clinicData.syncedAt}

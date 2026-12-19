@@ -7,6 +7,7 @@ export interface DashboardData {
   kpis: SheetRow[];
   projectTables: Record<string, SheetRow[]>;
   syncedAt: string;
+  casesWarning?: string;
 }
 
 export interface SheetMeta {

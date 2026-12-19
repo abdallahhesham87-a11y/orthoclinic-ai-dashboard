@@ -21,6 +21,7 @@ import { Bars, Panel } from './ClinicUI';
 interface OverviewViewProps {
   patients: SheetRow[];
   casesTab: string;
+  casesWarning?: string;
   doctorsCount: number;
   reports: SheetRow[];
   syncedAt: string;
@@ -55,6 +56,7 @@ function formatMonthLabel(rawDate: string): string | null {
 export function OverviewView({
   patients,
   casesTab,
+  casesWarning,
   doctorsCount,
   reports,
   syncedAt,
@@ -360,8 +362,8 @@ export function OverviewView({
               No patient rows loaded from {casesTab}
             </h3>
             <p className="mt-2 text-sm text-slate-500 dark:text-slate-400">
-              Confirm the service account has access to the patient database spreadsheet and click
-              Refresh data.
+              {casesWarning ||
+                'Confirm the service account has access to the patient database spreadsheet and click Refresh data.'}
             </p>
           </div>
         ) : (

@@ -9,6 +9,7 @@ export interface DashboardDataPayload {
   kpis: SheetRow[];
   projectTables: Record<string, SheetRow[]>;
   syncedAt: string;
+  casesWarning?: string;
 }
 
 export interface SheetMetaPayload {
@@ -260,6 +261,7 @@ export async function fetchDashboardData(bypassCache = false): Promise<Dashboard
   }
 
   let casesValues: unknown[][] = [];
+  let casesWarning: string | undefined;
   try {
     const casesRange = `'${CASES_TAB.replace(/'/g, "''")}'!A1:K`;
     const casesRes = await sheets.spreadsheets.values.get({
@@ -269,14 +271,12 @@ export async function fetchDashboardData(bypassCache = false): Promise<Dashboard
     });
     casesValues = casesRes.data.values ?? [];
   } catch (err) {
-    if (err instanceof ServiceAccountNotConfiguredError || err instanceof SheetsApiError) {
+    if (err instanceof ServiceAccountNotConfiguredError) {
       throw err;
     }
     const status = extractHttpStatus(err);
-    throw new SheetsApiError(
-      `Google Sheets returned ${status} (cases workbook tab "${CASES_TAB}"). Retry or verify CASES_TAB and sharing permissions.`,
-      502
-    );
+    casesWarning = `Could not read patient analytics sheet "${CASES_TAB}" (Google Sheets ${status}). Verify the spreadsheet still exists, CASES_TAB matches, and it is shared with the service account.`;
+    console.warn(casesWarning);
   }
 
   const byKey: Record<string, SheetRow[]> = {};
@@ -301,6 +301,7 @@ export async function fetchDashboardData(bypassCache = false): Promise<Dashboard
     kpis: byKey.KPI_Definitions ?? [],
     projectTables,
     syncedAt: new Date().toISOString(),
+    ...(casesWarning ? { casesWarning } : {}),
   };
 
   dataCache = { payload, expiresAt: Date.now() + CACHE_TTL_MS };
