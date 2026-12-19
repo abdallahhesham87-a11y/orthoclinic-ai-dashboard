@@ -43,45 +43,81 @@ export const SYNTHETIC_CASE_RANGE = "'orthopedic_clinic_43_redflags'!A1:K";
 /**
  * Verbatim INTAKE_TEMPLATES preserved from OrthoClinic AI Zapier source.
  */
+export const COMMON_INTAKE_FIELDS = [
+  { key: 'caseId', label: 'Case ID', placeholder: 'e.g. ORTHO-005 (synthetic)' },
+  { key: 'encounterDate', label: 'Encounter date / time', placeholder: 'YYYY-MM-DD HH:MM' },
+  { key: 'clinician', label: 'Clinician name & role', placeholder: 'Name / role' },
+  { key: 'ageSex', label: 'Age / recorded sex / dominance', placeholder: 'e.g. 42 / F / R-hand dominant' },
+  { key: 'source', label: 'History source & reliability', placeholder: 'Patient / caregiver / interpreter' },
+  { key: 'goal', label: 'Chief complaint & patient goal', placeholder: 'In patient words' },
+  { key: 'comorbidities', label: 'Comorbidities & prior surgeries', placeholder: 'Relevant conditions/operations' },
+  { key: 'meds', label: 'Meds / allergies / anticoagulants', placeholder: 'Include steroids & immunosuppression' },
+  { key: 'vitals', label: 'Vitals (if obtained)', placeholder: 'BP · HR · Temp · RR' },
+  { key: 'consent', label: 'Consent / chaperone / interpreter', placeholder: 'Yes / N/A' },
+] as const;
+
 export const INTAKE_TEMPLATES: readonly IntakeTemplate[] = [
   {
     id: 'back',
     name: 'Low back pain / sciatica / neck pain',
+    diagnosisMatch: 'back',
+    guardrailNote:
+      'Lumbar NG59 rules apply to low back pain & sciatica only. Assess cervical/neck red flags and myelopathy separately (DHA 2024 comparator is not Egyptian in-person policy).',
     sections: [
       {
-        title: 'Symptoms',
+        title: 'Region & symptom history (HPI)',
         items: [
-          'Onset/date, duration, location, radiation, side, character/severity, progression, aggravating/relieving factors and prior episodes.',
+          'Region (lumbar / thoracic / cervical) and side (left / right / bilateral / central)',
+          'Onset/date, duration, traumatic vs gradual, prior episodes, and progression',
+          'Radiation/dermatomal spread (buttock/leg vs shoulder/arm), character, and severity (0–10)',
+          'Aggravating/relieving factors (sitting, flexion, extension, cough/sneeze, rest, night pain)',
         ],
       },
       {
-        title: 'Neurology',
+        title: 'Neurological screen',
         items: [
-          'Weakness, sensory change, gait/balance, bilateral symptoms, hand clumsiness (neck), radicular distribution and progression/time course.',
+          'Weakness (foot drop, knee buckling, grip loss), numbness, or paresthesias',
+          'Gait/balance disturbance or unsteadiness',
+          'Hand clumsiness / fine-motor decline (cervical myelopathy screen)',
+          'Bilateral symptoms and exact progression/time course',
         ],
       },
       {
-        title: 'Serious-pathology screen',
+        title: 'Serious-pathology / red-flag screen',
+        isRedFlag: true,
         items: [
-          'Bladder retention/new incontinence, bowel dysfunction, saddle sensory change, bilateral symptoms, fever/infection risks, cancer history, weight loss, immunosuppression and significant trauma.',
+          'Urinary retention or new incontinence / bowel dysfunction / saddle anesthesia (cauda equina)',
+          'Bilateral or progressive motor/neurologic deficit',
+          'Fever, rigors, IV drug use, recent infection, or spinal procedure',
+          'Cancer history, unexplained weight loss, osteoporosis/fracture risk, or steroid use',
+          'Significant trauma',
+          'Cervical-specific: myelopathy signs, severe unremitting night pain, or vascular/dissection features',
         ],
       },
       {
-        title: 'Function and relevant history',
+        title: 'Function & psychosocial context',
         items: [
-          'Walking, sleep, work, lifting, self-care, falls, occupational load and patient goals; previous spine disease/surgery, malignancy, infection, osteoporosis/fracture risk, immunosuppression, medicines and allergies.',
+          'Walking distance, sleep, work/occupational load, lifting, self-care, falls, and driving',
+          'Psychosocial barriers to recovery (fear-avoidance, distress, work stress) and patient goals',
+          'Prior spine disease, surgery, medicines, and allergies',
         ],
       },
       {
-        title: 'Examination',
+        title: 'Focused examination (mark N/A if omitted)',
         items: [
-          'Gait, posture, spinal inspection/palpation, range, motor power by level, dermatomal sensation, reflexes, relevant nerve-tension tests; document items not assessed.',
+          'Gait, posture, spinal inspection/palpation, and active ROM',
+          'Motor power by level (myotomes), dermatomal sensation, and reflexes',
+          'Upper-motor-neuron signs if neck (Hoffmann / clonus / Babinski)',
+          'Nerve-tension tests (SLR / slump for lumbar; Spurling / neural tension for cervical)',
         ],
       },
       {
-        title: 'Investigations and plan',
+        title: 'Assessment, investigations & safety-net',
         items: [
-          'Prior imaging/reports; tests and why they change management; working diagnosis/differential; red flags present/absent/uncertain; source/version; escalation, safety-net and follow-up.',
+          'Prior imaging/reports and justification for any new imaging (why it changes management)',
+          'Working diagnosis and differential (non-specific LBP vs radiculopathy vs stenosis vs serious pathology)',
+          'Red-flag status (Present / Absent / Uncertain) and guideline/source version',
+          'Escalation, ED return precautions, follow-up interval, and clinician signature',
         ],
       },
     ],
@@ -89,41 +125,59 @@ export const INTAKE_TEMPLATES: readonly IntakeTemplate[] = [
   {
     id: 'tendon',
     name: 'Tendinopathy / bursitis / overuse',
+    diagnosisMatch: 'tendinopathy',
+    guardrailNote:
+      'Adult rotator-cuff evidence pathway (AAOS 2025 / HAS 2026 selected review): no universal surgical threshold is encoded; local shoulder-surgeon approval remains required.',
     sections: [
       {
-        title: 'Structure and symptoms',
+        title: 'Structure & symptom history (HPI)',
         items: [
-          'Exact tendon/bursa/joint and side; onset/duration; traumatic or gradual; pain location; load-related pattern; night/rest pain; swelling and stiffness.',
+          'Exact tendon/bursa/joint and side (e.g., rotator cuff, Achilles, elbow, patellar, trochanteric)',
+          'Onset/duration, gradual overuse vs acute traumatic event, and prior episodes',
+          'Load-related pain pattern (warm-up vs after activity), morning stiffness, and rest/night pain',
+          'Swelling, warmth, or crepitus',
         ],
       },
       {
-        title: 'Load and risk',
+        title: 'Load, activity & risk factors',
         items: [
-          'Occupation/sport; recent load change; repetitive/overhead activity; previous injury; relevant systemic disease/medicines; prior injection/treatment and response.',
+          'Occupation, sport, and recent spike in training/repetitive/overhead load',
+          'Systemic risks (diabetes, thyroid, inflammatory arthritis, fluoroquinolone/statin/steroid exposure)',
+          'Prior rehabilitation, load modification, injections, and response',
         ],
       },
       {
-        title: 'Function',
+        title: 'Function & patient goals',
         items: [
-          'Overhead reach, lifting, grip, walking/running, stairs or task-specific limits; sleep/work impact and patient goal.',
+          'Overhead reach, lifting, grip, walking/running, stairs, dressing, sleep, or work limits',
+          'Specific patient activity/recovery goal',
         ],
       },
       {
-        title: 'Red flags and alternatives',
+        title: 'Red flags & alternative diagnoses',
+        isRedFlag: true,
         items: [
-          'Acute traumatic loss of function/marked weakness; suspected rupture; fever/systemic illness; spreading erythema; severe pain out of proportion; neurovascular symptoms; referred symptoms.',
+          'Acute traumatic loss of function or marked weakness (suspected tendon rupture)',
+          'Fever or systemic illness',
+          'Spreading erythema, warmth, or severe pain out of proportion (infection / necrotising process)',
+          'Distal neurovascular deficit or referred pain (cardiac / cervical / visceral mimic)',
         ],
       },
       {
-        title: 'Examination',
+        title: 'Focused examination (mark N/A if omitted)',
         items: [
-          'Inspection, swelling/deformity, palpation site, active/passive range, resisted movements, strength, task function, special tests with exact result and distal neurovascular status.',
+          'Inspection (swelling, atrophy, erythema, deformity) and localized palpation tenderness',
+          'Active vs passive ROM (painful arc, capsular vs contractile pattern)',
+          'Resisted movement/strength testing and special tests with exact side and result',
+          'Distal neurovascular status',
         ],
       },
       {
-        title: 'Investigations and plan',
+        title: 'Assessment, investigations & safety-net',
         items: [
-          'Prior imaging/reports and reason for new imaging; prior rehabilitation/injections; working diagnosis/differential; guideline/source/version; escalation and review.',
+          'Prior ultrasound/MRI/X-ray and reason for any new imaging',
+          'Working diagnosis, differential, and guideline/source version',
+          'Load management/rehab plan, escalation/safety-net, follow-up, and clinician signature',
         ],
       },
     ],
@@ -131,47 +185,61 @@ export const INTAKE_TEMPLATES: readonly IntakeTemplate[] = [
   {
     id: 'fracture',
     name: 'Fractures',
+    diagnosisMatch: 'fracture',
+    guardrailNote:
+      'Confirm facility-specific open-fracture antibiotic timing, tetanus protocol, vascular escalation, and transfer contacts before any clinical deployment.',
     sections: [
       {
-        title: 'Mechanism and timing',
+        title: 'Mechanism & timing',
         items: [
-          'Date/time, mechanism, energy, fall height/speed, direct/indirect force, crush, time since injury, first aid and transfer.',
+          'Exact date/time of injury and time elapsed since injury',
+          'Mechanism and energy level (low-energy fall vs MVC, height, direct blow, or crush)',
+          'First aid provided, immobilization, analgesia, and transfer details',
         ],
       },
       {
         title: 'Injury description',
         items: [
-          'Bone/site/side; suspected pattern; associated dislocation; wound site/size/contamination; possible communication with fracture; photographs only per local policy.',
+          'Bone/site/side, suspected fracture pattern, and associated dislocation',
+          'Skin/wound status (closed vs open), wound size, contamination, or fracture communication',
+          'Clinical photographs documented only per local institutional policy',
         ],
       },
       {
-        title: 'Patient factors',
+        title: 'Patient risk factors',
         items: [
-          'Baseline mobility, osteoporosis/fragility, prior fracture, diabetes/vascular disease, smoking, anticoagulants, allergies and tetanus status.',
+          'Baseline mobility/frailty, osteoporosis, or prior fragility fracture',
+          'Diabetes, vascular disease, smoking, anticoagulants, or antiplatelets',
+          'Last tetanus immunization, allergies, and fasting status (last oral intake)',
         ],
       },
       {
-        title: 'Limb threat',
+        title: 'Limb-threat / red-flag screen',
+        isRedFlag: true,
         items: [
-          'Open wound, gross contamination, absent/reduced pulse, delayed capillary refill, progressive sensory/motor deficit, severe pain or pain on passive stretch, tense compartment, bleeding/systemic instability.',
+          'Open wound or gross contamination',
+          'Absent or reduced distal pulse / delayed capillary refill (>2 s)',
+          'Progressive sensory or motor deficit',
+          'Severe pain out of proportion, pain on passive stretch, or tense compartment (compartment syndrome)',
+          'Active hemorrhage, hemodynamic instability, or polytrauma',
         ],
       },
       {
-        title: 'Examination',
+        title: 'Focused examination (repeat after splint/reduction)',
         items: [
-          'Primary survey if indicated; deformity/skin/swelling/compartments; pulses/capillary refill; named-nerve motor/sensory findings; repeat neurovascular check after splint/reduction with time.',
+          'Primary survey (ABCDE) if indicated',
+          'Deformity, skin integrity, swelling, and compartment tension',
+          'Pulses and capillary refill documented with exact time',
+          'Named-nerve motor & sensory testing — repeated and timestamped post-immobilization/reduction',
         ],
       },
       {
-        title: 'Imaging and immediate actions',
+        title: 'Imaging, immediate actions & plan',
         items: [
-          'Radiographs/views; CT reason; vascular imaging if indicated; analgesia/immobilisation; wound cover; antibiotic/time if open fracture; tetanus action; specialist contact/transfer.',
-        ],
-      },
-      {
-        title: 'Assessment and plan',
-        items: [
-          'Classification only if supported; open/closed status; neurovascular status; pathway/version; definitive plan; monitoring and follow-up.',
+          'Radiographs/views obtained and CT/vascular imaging rationale if indicated',
+          'Analgesia, immobilization, sterile wound cover, and open-fracture IV antibiotic + time',
+          'Tetanus action and urgent orthopaedic/vascular escalation or transfer',
+          'Open/closed status, neurovascular status, pathway/version, definitive plan, and signature',
         ],
       },
     ],
@@ -179,41 +247,57 @@ export const INTAKE_TEMPLATES: readonly IntakeTemplate[] = [
   {
     id: 'oa',
     name: 'Osteoarthritis',
+    diagnosisMatch: 'osteoarthritis',
+    guardrailNote:
+      'Confirm local joint-aspiration/laboratory workflows, imaging access, and approved analgesia/antimicrobial formulary before clinical use.',
     sections: [
       {
-        title: 'Joint and symptoms',
+        title: 'Joint & symptom history (HPI)',
         items: [
-          'Joint(s)/side; onset/duration; activity pain; morning stiffness duration; rest/night pain; swelling; instability/locking; progression and previous injury.',
+          'Affected joint(s)/side, onset, duration, and progression',
+          'Activity-related pain, morning stiffness duration (<30 min vs prolonged inflammatory), rest/night pain',
+          'Swelling/effusion, giving-way/instability, mechanical locking, and prior joint trauma',
         ],
       },
       {
-        title: 'Function and impact',
+        title: 'Function, impact & priorities',
         items: [
-          'Walking distance, stairs, transfers, hand function, work/ADLs, sleep, aids, falls, quality-of-life impact and patient priorities.',
+          'Walking distance/tolerance, stairs, sit-to-stand transfers, hand grip/ADLs, sleep, and work',
+          'Current walking aids, fall history, and patient priorities (conservative vs surgical discussion)',
         ],
       },
       {
-        title: 'Relevant history',
+        title: 'Relevant medical history',
         items: [
-          'Previous joint surgery/injury; inflammatory/crystal disease history; comorbidities; medicines/allergies; previous exercise/physio/aids/injections/surgery and response.',
+          'Prior joint surgery/arthroplasty, inflammatory arthritis, or crystal disease (gout/pseudogout)',
+          'Metabolic/comorbidity risks (weight, diabetes, renal/GI/CV risks affecting analgesia)',
+          'Prior exercise, physio, weight loss, bracing, topical/oral meds, or injections and response',
         ],
       },
       {
-        title: 'Red flags and alternatives',
+        title: 'Red flags & alternative diagnoses',
+        isRedFlag: true,
         items: [
-          'Hot/red swollen joint; fever/systemic illness; inability to bear weight; acute major change; trauma; inflammatory/systemic features; suspected infection/crystal arthritis.',
+          'Hot, red, acutely swollen joint or fever/systemic illness (rule out septic arthritis)',
+          'Sudden inability to bear weight or acute major change / trauma',
+          'Prolonged morning stiffness or multi-joint symmetric synovitis (inflammatory arthritis)',
+          'Constitutional symptoms or severe unremitting rest pain',
         ],
       },
       {
-        title: 'Examination',
+        title: 'Focused examination (mark N/A if omitted)',
         items: [
-          'Gait, alignment/deformity, effusion/swelling, warmth, tenderness, range, crepitus, stability, functional test and relevant neurovascular findings.',
+          'Gait, standing alignment/deformity (varus/valgus), and muscle wasting',
+          'Effusion/swelling, warmth/erythema, joint-line tenderness, and bony enlargement',
+          'Active/passive ROM, crepitus, ligament stability, functional test, and distal neurovascular status',
         ],
       },
       {
-        title: 'Investigations and plan',
+        title: 'Assessment, investigations & safety-net',
         items: [
-          'Clinical criteria considered; prior imaging/report; reason imaging is atypical/needed; aspiration/labs if alternative diagnosis suspected; working diagnosis/differential; guideline/version; agreed plan and review.',
+          'Clinical diagnostic criteria considered; prior X-rays and rationale if atypical features warrant imaging',
+          'Aspiration/blood tests if septic, crystal, or inflammatory arthritis is suspected',
+          'Working diagnosis, differential, guideline/version, core non-drug + med plan, and clinician signature',
         ],
       },
     ],
@@ -221,41 +305,59 @@ export const INTAKE_TEMPLATES: readonly IntakeTemplate[] = [
   {
     id: 'cts',
     name: 'Carpal tunnel syndrome',
+    diagnosisMatch: 'carpal tunnel',
+    guardrailNote:
+      'AAOS CTS 2024 caveat: do not quote numeric CTS-6 cutoffs or PPV as AAOS recommendations without a separate validated source.',
     sections: [
       {
-        title: 'Symptoms',
+        title: 'Symptom history (HPI)',
         items: [
-          'Hand/side; median distribution; numbness/tingling/pain; nocturnal symptoms; duration/frequency; progression; hand dominance; provocation/relief.',
+          'Affected hand(s)/side and hand dominance',
+          'Exact distribution (palmar thumb, index, middle, radial half of ring vs ulnar/radial/neck)',
+          'Numbness, tingling, burning, or pain; nocturnal waking / shaking hand ("flick sign")',
+          'Duration, frequency, progression, and aggravating activities (driving, phone, gripping, wrist flexion)',
         ],
       },
       {
-        title: 'Function',
+        title: 'Functional impact',
         items: [
-          'Dropping objects; grip/pinch; fine motor tasks; work/sleep impact; perceived thenar weakness/atrophy and patient goal.',
+          'Dropping objects, grip/pinch weakness, buttoning/fine-motor tasks, work/sleep disruption',
+          'Perceived thumb-base (thenar) weakness or atrophy and patient goal',
         ],
       },
       {
-        title: 'Risk and history',
+        title: 'Risk factors & relevant history',
         items: [
-          'Pregnancy, diabetes, thyroid disease, inflammatory arthritis, prior wrist fracture/trauma, repetitive wrist loading, prior CTS treatment/surgery, medicines and comorbidities.',
+          'Pregnancy/postpartum, diabetes, hypothyroidism, inflammatory arthritis, CKD/amyloidosis',
+          'Prior wrist fracture/distal radius trauma or repetitive wrist loading/vibration',
+          'Prior splinting, steroid injection, nerve studies, or carpal tunnel release and response',
         ],
       },
       {
-        title: 'Urgent screen',
+        title: 'Urgent / red-flag & differential screen',
+        isRedFlag: true,
         items: [
-          'Rapidly progressive sensory/motor deficit; acute onset after trauma/distal radius fracture; severe persistent deficit; alternative nerve/neck pathology.',
+          'Rapidly progressive motor or sensory deficit',
+          'Acute onset after wrist trauma / distal radius fracture (acute CTS)',
+          'Severe persistent numbness or thenar atrophy',
+          'Neck pain, radiating arm symptoms (cervical radiculopathy / double-crush), or ulnar/systemic neuropathy clues',
         ],
       },
       {
-        title: 'Examination',
+        title: 'Focused examination (mark N/A if omitted)',
         items: [
-          'Thenar bulk; thumb abduction/opposition strength; median sensory distribution; two-point discrimination if used; Phalen/Tinel/Durkan results with side; other nerve/cervical assessment if indicated.',
+          'Inspection: thenar muscle bulk/atrophy, wrist deformity, and scars',
+          'Strength: abductor pollicis brevis / thumb abduction & opposition',
+          'Sensation: median vs ulnar/radial territories (light touch; two-point discrimination if used)',
+          'Provocation tests with side & result (Phalen, Tinel, Durkan/carpal compression) + cervical screen if atypical',
         ],
       },
       {
-        title: 'Diagnostic support and plan',
+        title: 'Diagnostic support, investigations & safety-net',
         items: [
-          'CTS-6 components and total if used; prior nerve conduction/ultrasound report and reason; uncertainty/atypical features; clinical probability; differential; guideline/version; agreed plan, safety-net and follow-up.',
+          'CTS-6 component checklist (if used locally — no numeric cutoff attributed to AAOS 2024)',
+          'Prior NCS/EMG or ultrasound report and clinical reason if newly ordered',
+          'Working clinical probability, differential, guideline/version, conservative vs referral plan, and signature',
         ],
       },
     ],

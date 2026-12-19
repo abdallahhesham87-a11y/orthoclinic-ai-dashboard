@@ -342,6 +342,7 @@ export default function App() {
         {!error && clinicData && view === 'phase1' && (
           <Phase1LibraryView
             gids={gids}
+            patients={clinicData.patients}
             patientsCount={clinicData.patients.length}
             casesTab={casesTab}
             doctorsCount={clinicData.doctors.length}

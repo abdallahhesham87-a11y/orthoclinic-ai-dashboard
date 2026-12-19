@@ -28,11 +28,14 @@ export type AnatomicalRegion =
 export interface IntakeSection {
   title: string;
   items: string[];
+  isRedFlag?: boolean;
 }
 
 export interface IntakeTemplate {
   id: 'back' | 'tendon' | 'fracture' | 'oa' | 'cts';
   name: string;
+  diagnosisMatch: string;
+  guardrailNote: string;
   sections: IntakeSection[];
 }
 
