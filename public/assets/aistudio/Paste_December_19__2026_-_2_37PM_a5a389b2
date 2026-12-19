@@ -1,0 +1,524 @@
+
+Viewed
+Edited
+Zapier
+Dashboards
+Beta
+OrthoClinic AI | Clinical Command Center
+
+
+
+
+
+
+Share
+
+
+Edit
+
+New conversation
+2:27 PM
+
+OrthoClinic AI | Clinical Command Center
+why is the google sheet not connecting
+
+Sidekick
+2:27 PM
+
+I'll start by reading the app and checking your Google Sheets connection.
+
+
+Explored 4 sources
+Next I'll test each sheet request the dashboard makes.
+
+
+Google Sheets
+Ran code snippet
+
+Sidekick
+2:28 PM
+
+The main workbook is fine. The problem is the second spreadsheet, so I'll check its real tab and headers.
+
+
+Google Sheets
+Ran code snippet
+
+Sidekick
+2:29 PM
+
+Found the cause. I'll fix it in the app.
+
+
+Edited a file "app.tsx"
+
+Edited a file "app.tsx"
+
+Validated the dashboard
+
+Removed an item
+Error
+
+Removed an item
+Error
+
+Sidekick
+2:30 PM
+
+Your Google Sheets connection is fine. The dashboard was asking for a tab that doesn't exist, and I've fixed that.
+
+Cause: The dashboard loads its case data from a second spreadsheet, "AI Orthopedic Clinic – Patient Database". The code asked for a tab named ortho_cases_45. That tab is actually called orthopedic_clinic_43_redflags. Google returned a 400 error ("Unable to parse range"), and the dashboard showed "Data connection unavailable".
+
+What I checked:
+
+Your Google account abdallahhesham87@gmail.com is connected and not stale.
+The main workbook (OrthoClinic_AI_Database) opens fine, and all 12 tabs the app reads exist.
+The case spreadsheet opens fine too. Only the tab name was wrong, and it has 43 patient rows.
+What I changed in app.tsx:
+
+I pointed the range at 'orthopedic_clinic_43_redflags'!A1:K.
+I mapped the new tab's columns onto the names the dashboard expects. Visit Date now feeds Encounter_Date, Main Complaint feeds Chief_Complaint, and Diagnosis feeds Disease_Group. Without this, the charts for disease groups, monthly trend and complaints would have been empty.
+The dashboard validates with no errors. I haven't opened it to check the rendered page, so click Refresh data to confirm the error is gone.
+
+Two things you may want to adjust:
+
+Disease groups: the new sheet has no group column, so the "Phase 1 disease groups" chart now shows individual diagnoses. If you want the five grouped conditions, I can add a mapping from diagnosis to group.
+Counts in the text: some labels still say "44" or "30" synthetic cases, but the sheet has 43 rows. I can update those if you want.
+app.tsx
+Mine/OrthoClinic AI | Clinical Command Center
+
+
+
+2:32 PM
+
+OrthoClinic AI | Clinical Command Center
+could you make me a comprehensive copy paste that i could paste onto google ai studio so that i could port the entire thing, including the backend stuff so that it works seaminglessly
+
+Sidekick
+2:34 PM
+
+I'll read the whole app and its supporting files first, so the prompt covers everything.
+
+
+Read 6 files
+I have everything now. I'll write the full prompt to a file so you can copy it in one go.
+
+
+Created a file "OrthoClinic AI - Google AI Studio Port Prompt.txt"
+Changes
+=====================================================================
+PASTE EVERYTHING BELOW THIS LINE INTO GOOGLE AI STUDIO (BUILD MODE)
+=====================================================================
+You are building a FULL-STACK web app (React + TypeScript + Tailwind CSS front end, Node.js + Express back end, Vite dev setup) called "OrthoClinic AI | Clinical Command Center". It is a port of an existing live dashboard that was built on another platform. Reproduce it faithfully: same views, same data logic, same safety wording, same look. Do not simplify, do not drop views, do not invent clinical content, do not use mock data. All data must come live from Google Sheets through the back end. All AI answers must come from the Gemini API through the back end.
+Build it in one pass, then run it and fix any errors until it loads. Use the "@google/genai" SDK for Gemini and the "googleapis" package for Google Sheets.
+---------------------------------------------------------------------
+0. WHAT THE APP IS (read first)
+---------------------------------------------------------------------
+An academic prototype of an orthopaedic clinic dashboard and clinician report workspace. It reads synthetic orthopaedic case data, doctor assessments, AI-generated SOAP drafts, KPI definitions and Phase 1 evidence registers from Google Sheets. It shows charts, a safety queue, a report viewer with English and Arabic patient drafts, a restricted "demo clinician review" write-back to the sheet, and a Gemini-powered "AI data consultation" panel that answers questions about aggregate synthetic data only.
+SAFETY RULES THAT MUST SURVIVE THE PORT (non-negotiable):
+- All case data is synthetic. Never present it as real patients, prevalence, outcomes or a basis for care decisions.
+- No autonomous diagnosis, prescribing, triage or patient communication.
+- Patient-facing English/Arabic versions are ALWAYS "HOLD". The app can never release a patient report.
+- Demo review can only be recorded for synthetic cases ORTHO-003 and ORTHO-004, and is enforced ON THE SERVER, not only in the UI.
+- Red-flag indicators are keyword-based administrative flags, not a validated triage classifier.
+- The AI consultation sees aggregate synthetic numbers only, never row-level free text beyond the red-flag list described below.
+---------------------------------------------------------------------
+1. ARCHITECTURE
+---------------------------------------------------------------------
+Front end: React SPA. Back end: Express server (server.ts) that also serves the Vite build in production and Vite middleware in dev. Port 3000. The browser NEVER talks to Google Sheets or Gemini directly. Secrets stay on the server.
+Server routes:
+  GET  /api/health          -> { ok: true, sheetsReachable: boolean, geminiConfigured: boolean }
+  GET  /api/data            -> all dashboard data (see section 3). Server-side cache 30 seconds; supports ?refresh=1 to bypass cache.
+  GET  /api/meta            -> map of worksheet title -> gid for the main workbook (so "Open in Google Sheets" links can be built correctly)
+  POST /api/consult         -> body { question: string }. Server builds the aggregate snapshot itself from cached data (do not trust a client-supplied snapshot), calls Gemini, returns { answer, limitations }.
+  POST /api/signoff         -> body { reportId: string, reviewer: string, attested: boolean }. Validates and writes the demo review to the sheet (section 6).
+Environment variables / Secrets (use the AI Studio "Secrets" panel; never hard-code, never send to client):
+  GEMINI_API_KEY                 -> Gemini API key
+  GOOGLE_SERVICE_ACCOUNT_JSON    -> full JSON of a Google service account key (as a single-line string)
+  MAIN_SHEET_ID                  -> default 1foIbQyVBORORsn8s1lMZ59WKBVyC4ZRq2ImhgeTkI6U
+  CASES_SHEET_ID                 -> default 1paOluiFo3a2cc3TaWzu1CMLML5_-jq1KWtvXmv3QRJE
+  CASES_TAB                      -> default orthopedic_clinic_43_redflags
+  GEMINI_MODEL                   -> default gemini-2.5-flash
+Google auth: use a service account with scope https://www.googleapis.com/auth/spreadsheets (read+write). The service account's client_email MUST be shared as Editor on BOTH spreadsheets (the main workbook needs write for demo sign-off; the cases workbook only needs read). If GOOGLE_SERVICE_ACCOUNT_JSON is missing, the API must return a clear 503 JSON error ("Google service account not configured. Add GOOGLE_SERVICE_ACCOUNT_JSON in Secrets and share both spreadsheets with its client_email.") and the UI must show that message in the error banner, with a "Try again" button.
+Also create a README section (in the app, under a small "Setup" note in the footer-less settings or in README.md) that lists exactly those steps.
+---------------------------------------------------------------------
+2. GOOGLE SHEETS SOURCES (exact names, they matter)
+---------------------------------------------------------------------
+MAIN WORKBOOK "OrthoClinic_AI_Database"  id = 1foIbQyVBORORsn8s1lMZ59WKBVyC4ZRq2ImhgeTkI6U
+Worksheets: Patient_Responses (NEVER read or display, private), Doctor_Responses, Cases (currently empty, do NOT use as chart source), KPI_Definitions, Clinical_Pathways, Evidence_Register, SOAP_Reports, Automation_Run_Log, Phase1_Traceability, Phase1_Prompt_Library, Local_Adaptation_Gaps, Assessment_Metadata, Source_Audit.
+CASES WORKBOOK "AI Orthopedic Clinic – Patient Database"  id = 1paOluiFo3a2cc3TaWzu1CMLML5_-jq1KWtvXmv3QRJE
+Worksheet name is EXACTLY: orthopedic_clinic_43_redflags   (an older version of this app used the wrong name "ortho_cases_45" which returns HTTP 400 "Unable to parse range". Do not use it.)
+Columns A:K, header in row 1: Patient ID, Age, Sex, Diagnosis, Visit Date, Main Complaint, Red Flag Status, Severity, Follow-up Status, Red Flag Details, Recommended Action. About 43 data rows (P001...). Some rows have fewer than 11 cells; treat missing cells as empty string.
+Ranges to fetch from the MAIN workbook with spreadsheets.values.batchGet (ONE call, valueRenderOption FORMATTED_VALUE). Always include the header row:
+  'Doctor_Responses'!A:Z
+  'SOAP_Reports'!A:S
+  'KPI_Definitions'!A:C
+  'Clinical_Pathways'!A:Z
+  'Evidence_Register'!A:Z
+  'Automation_Run_Log'!A:Z
+  'Phase1_Traceability'!A:Z
+  'Phase1_Prompt_Library'!A:Z
+  'Local_Adaptation_Gaps'!A:Z
+  'Source_Audit'!A:Z
+  'Assessment_Metadata'!A:Z
+and from the CASES workbook: 'orthopedic_clinic_43_redflags'!A1:K
+Row parsing helper (port exactly, runs on the server):
+  rowsOf(values): if fewer than 2 rows return []. headers = first row, each String(x ?? "").trim(). Each following row becomes an object keyed by header with String(cell ?? "").trim() values, plus _row = index + 2 (the real sheet row number, needed for write-back). Drop rows where every field except _row is empty.
+Case mapping (server-side, after rowsOf on the cases tab). For each row r compute:
+  complaint = String(r["Main Complaint"] ?? "").toLowerCase()
+  Anatomical_Region = first match in this order:
+     /knee/ -> "Knee"; /hip/ -> "Hip"; /shoulder/ -> "Shoulder"; /elbow/ -> "Elbow";
+     /wrist|forearm|finger|hand|thumb/ -> "Hand / wrist";
+     /ankle|foot|achilles|calf/ -> "Lower leg / ankle";
+     /neck/ -> "Neck"; /back|sciatica|saddle/ -> "Back / spine"; /leg/ -> "Leg"; else "Other"
+  Output object = { ...r,
+     Case_ID: r["Patient ID"],
+     Primary_Diagnosis: r.Diagnosis,
+     Anatomical_Region,
+     Visit_Date: r["Visit Date"],
+     Encounter_Date: r["Visit Date"],
+     Chief_Complaint: r["Main Complaint"],
+     Disease_Group: r.Diagnosis,        // this sheet has no group column; diagnosis is used as the group
+     Red_Flags: r["Red Flag Details"] || r["Red Flag Status"],
+     Red_Flag_Status: r["Red Flag Status"] }
+SOAP reports: rowsOf(SOAP_Reports) then FILTER OUT any row whose Report_ID starts with "TEST-". Reports are displayed newest first (reverse the sheet order).
+SOAP_Reports columns used: Report_ID, Case_ID, Generated_At, Patient_Summary, Subjective_S, Objective_O, Assessment_A, Plan_P, Missing_Information, Evidence_Notes, Red_Flag_Status, Review_Status (column L), Doctor_Reviewer (column M), Doctor_Signoff_Date (column N), Patient_Version_EN, Patient_Version_AR, Patient_Version_QA, a release-status column (column R), AI_Disclaimer.
+IMPORTANT: when writing back, resolve the target columns by reading the header row of SOAP_Reports first (Review_Status, Doctor_Reviewer, Doctor_Signoff_Date should be adjacent; the release-status column is column R). If the headers do not match what is expected, fall back to fixed A1 columns L:N and R, and log a warning.
+KPI_Definitions columns: KPI_Name, Definition, Calculation.
+Project data tables (shown in the "Project data" view) are exactly these 8 registers, in this order: Clinical_Pathways, Evidence_Register, Automation_Run_Log, Phase1_Traceability, Phase1_Prompt_Library, Local_Adaptation_Gaps, Source_Audit, Assessment_Metadata. NEVER include Patient_Responses or any identifiable record.
+/api/data response shape:
+  { patients: Row[], doctors: Row[], reports: Row[] (already filtered, in sheet order), kpis: Row[],
+    projectTables: Record<string, Row[]>, syncedAt: ISO string }
+Retry/robustness: if any Sheets call fails, return HTTP 502 with { error: "Google Sheets returned <status>. Retry or reconnect the account." } and include which spreadsheet failed. Never return partial silent data.
+---------------------------------------------------------------------
+3. SHARED CLIENT HELPERS (port exactly)
+---------------------------------------------------------------------
+clean(v, fallback="Not documented") = String(v ?? "").trim() || fallback
+readable(v, fallback="Not documented"):
+  raw = clean(v, fallback); if raw === fallback return fallback; otherwise
+  - remove /(?:patient_intake_json|doctor_assessment_json)\.?/gi
+  - convert snake_case tokens: /\b[a-z]+_[a-z0-9_]+\b/g -> replace underscores with spaces
+  - remove /AI-GENERATED DRAFT\s*[—-]\s*PENDING DOCTOR REVIEW\.?/gi
+  - collapse /\s{2,}/g to a single space
+  - remove space before punctuation: /\s+([,.;:])/g -> "$1"
+  - trim
+excerpt(value, max=230): s = readable(value); if s.length > max return s.slice(0,max).replace(/\s+\S*$/,"") + "…" else s
+tone(statusString) -> Tailwind classes (lowercase the string):
+  contains "flagged" or "urgent" -> "border-rose-200 bg-rose-50 text-rose-800 dark:border-rose-900 dark:bg-rose-950/40 dark:text-rose-200"
+  contains "indeterminate" or "pending" -> "border-amber-200 bg-amber-50 text-amber-800 dark:border-amber-900 dark:bg-amber-950/40 dark:text-amber-200"
+  contains "signed" or "reviewed" -> "border-emerald-200 bg-emerald-50 text-emerald-800 dark:border-emerald-900 dark:bg-emerald-950/40 dark:text-emerald-200"
+  else "border-slate-200 bg-slate-100 text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+count(key): group patients by clean(r[key], "Not specified"), return [name, n][] sorted by n descending.
+UI components to build:
+  Panel({title, sub?, children}): rounded-2xl card, border slate-200, white (dark: slate-800), p-5, shadow-sm; small uppercase teal "sub" label above a semibold title.
+  Metric({label, value, detail, accent: "teal"|"rose"|"navy"}): card with a 1px-wide coloured left bar (teal-600 / rose-500 / slate-700), small label, 3xl value, small detail.
+  Bars({items}): top 5 items as horizontal bars (name left, bold count right, teal-600 bar scaled to the max). Empty state text: "No records yet. Submit a patient registration to populate this panel."
+  Donut({items}): CSS conic-gradient donut, 144px, palette ["#0f766e","#334155","#0d9488","#64748b","#99a3b3"], top 5 items, white centre hole showing total and "cases", legend with coloured dot, name, count. Grey (#e2e8f0) when total is 0.
+  Note({title, body, limit=220}): small card; shows excerpt; if text longer than limit, show a <details> "Read full clinical note" with the full readable text. Use whitespace-pre-wrap and break-words.
+---------------------------------------------------------------------
+4. DERIVED VALUES (compute on the client from /api/data, or on the server for the consult snapshot)
+---------------------------------------------------------------------
+ordered = reports reversed (newest first)
+selected = report whose Report_ID equals the ?report= URL param if it exists, otherwise ordered[0]
+flagged = reports where Red_Flag_Status (lowercase) includes "flagged"
+uncertain = reports where Red_Flag_Status includes "indeterminate"
+pending = reports where Review_Status includes neither "signed" nor "reviewed"
+regions = count("Anatomical_Region"); complaints = count("Chief_Complaint"); sexes = count("Sex"); diagnoses = count("Primary_Diagnosis"); diseaseGroups = count("Disease_Group")
+ageGroups: raw = String(Age).trim(); n = Number(raw); group = (!raw || !isFinite(n)) ? "Not recorded" : n<30 ? "18–29" : n<45 ? "30–44" : n<60 ? "45–59" : "60+" ; counted and sorted descending
+monthlyTrend: parse Encounter_Date with new Date(); invalid -> "Not recorded"; else "YYYY-MM"; counted and sorted ascending by key
+redFlagCases = patients where Red_Flags matches /urgent|red flag|cauda equina/i
+demoEligible = selected exists AND Case_ID matches /^ORTHO-00[34]$/
+NOTE: counts and labels in the old app said "44" or "30" synthetic cases in a few text strings. In this port, NEVER hard-code those numbers; always use patients.length. The old sheet had 44 rows (P001–P044); the current tab has about 43.
+---------------------------------------------------------------------
+5. NAVIGATION, THEME, URL STATE
+---------------------------------------------------------------------
+Use URL query params, so links, reloads and Back work: ?view=overview|phase1|operations|reports|traceability|library (default overview; anything else -> overview) and ?report=<Report_ID>. Use history.pushState when the person navigates, replaceState for minor adjustments, and listen to popstate. Treat the URL as untrusted: only accept known view values; look up reports with a Map; if ?report= is unknown, fall back to the newest report.
+Clicking "Doctor reports" clears ?report= (so it opens the newest report). Clicking any other tab clears ?report=.
+Theme: light/dark toggle button in the header, DEFAULT LIGHT. Implement with a "dark" class on the root wrapper (Tailwind darkMode: "class"). Button label: dark mode shows "☀ Light mode", light shows "☾ Dark mode".
+Fonts: use the system sans font stack or Inter. Page background slate-50 (dark slate-900), max content width 7xl (1280px), px-6, vertical spacing generous. Both themes must look polished; no white slabs in dark mode.
+HEADER (white, dark: slate-950, bottom border):
+  Left: 48px rounded-2xl square "OC" (bg slate-900, dark teal-800, white bold text) + title "OrthoClinic " + teal "AI" (xl bold) + subtitle "Orthopaedic clinical intelligence".
+  Right: theme toggle; green pill "CONNECTED" (show it only when the last /api/data call succeeded; otherwise show an amber pill "OFFLINE"); "Last updated" label + local timestamp (or "—"); "Refresh data" button (disabled and labelled "Updating…" while loading; calls /api/data?refresh=1).
+PAGE TITLE BLOCK under header: tiny teal uppercase label "ORTHOPAEDIC SERVICE"; h2 and a description depending on view:
+  overview -> "Clinic overview" / "A clear view of clinic activity, patient patterns and cases requiring clinician attention."
+  traceability -> "Phase 1 assessment traceability" / "Recorded user-reviewed Phase 1 prompt outcomes, score limits, and evidence links."
+  all others -> "Clinical report workspace" / "A concise, readable view of AI-assisted documentation for clinician verification."
+  Right side: pill-style tab nav (rounded-xl border, p-1) with these buttons in this order and labels: "Overview", "Phase 1 library", "KPIs & workflows", "Doctor reports", "Phase 1 assessment", "Project data". Active tab: bg slate-900 (dark teal-800) with white text; inactive: slate-600 text with hover bg. Map: Overview=overview, Phase 1 library=phase1, KPIs & workflows=operations, Doctor reports=reports, Phase 1 assessment=traceability, Project data=library.
+STATES: while loading show four pulsing skeleton cards (h-32 rounded-2xl). On error show a rose alert box: bold "Data connection unavailable." + the error text + an underlined "Try again" button that refetches. Views render only when not loading and no error. Footer: left "ORTHOCLINIC AI · ACADEMIC PROTOTYPE", right "Doctor verification required · No autonomous diagnosis or prescribing" (tiny, slate-400, top border).
+Add stable data attributes or ids to list items (keys by ID, never by index) so the UI is easy to test.
+---------------------------------------------------------------------
+6. VIEW: OVERVIEW
+---------------------------------------------------------------------
+Row 1 (4 Metric cards, grid sm:2 xl:4):
+  "Synthetic case log" = patients.length, "Clearly labelled demonstration cases", navy
+  "Clinical assessments" = doctors.length, "Doctor assessment records", teal
+  "SOAP drafts" = reports.length, "AI-assisted clinical documents", navy
+  "Red-flag scenarios" = redFlagCases.length, detail `${flagged.length} SOAP flags · ${pending.length} reports awaiting sign-off`, rose
+Row 2 (2 columns on lg):
+  Panel "Phase 1 disease groups" sub `${patients.length} synthetic patient records · grouped to the five selected conditions`: Donut(diseaseGroups) then a bordered-top line "Most frequent: <name> (<n>) · Least frequent: <name> (<n>)" (use "Not available" and 0 if empty).
+  Panel "Cases by anatomical region" sub "Synthetic case log": Bars(regions).
+Row 3 (lg grid 1.15fr / .85fr):
+  Panel "Cases requiring attention" sub "Clinical safety queue":
+    - If redFlagCases.length>0: rose uppercase label "Red-flag scenarios in synthetic case log" and, for each, a rose card: "<Case_ID> · <Primary_Diagnosis>" and the Red_Flags text.
+    - If reports is empty: "No generated reports yet. New doctor assessments will appear here."
+    - Else list up to 5 reports from [...flagged, ...uncertain, ...pending not already included]. Each is a button: Case_ID bold, excerpt(Patient_Summary,105) beneath, and a right pill coloured by tone(Red_Flag_Status or Review_Status): "Urgent review" if flagged, "Clarify" if indeterminate, else "Pending". Clicking opens the Doctor reports view with that report selected.
+  Panel "Demographic profile" sub "Synthetic cases": small heading "Age groups" + Bars(ageGroups); divider; heading "Sex distribution" + Bars(sexes).
+Row 4 (2 columns):
+  Panel "Monthly case trend" sub "Encounter date · synthetic records": Bars(monthlyTrend)  (note Bars shows the top 5 by the order given; for the trend, show the most recent 6 months instead, in chronological order).
+  Panel "AI data consultation" sub "AI-generated · aggregate data only": helper text "Ask about counts, diagnosis patterns, age groups, sex distribution, monthly trends or red-flag scenarios. The assistant receives aggregate synthetic data only."; textarea (3 rows, placeholder "Example: Which diagnosis appears most often, and how many cases are in each age group?"); button "Ask AI about clinic data" (label "Generating…" while loading; disabled if empty or loading); inline rose error text; on success a teal card with the label "AI-generated answer · verify before use", the answer (whitespace-pre-wrap) and, below a divider, the limitations note.
+Bottom amber note: "Academic demonstration: all case-log entries are synthetic. They are not real patients, prevalence estimates, clinical outcomes or a basis for patient-care decisions. The separate patient/doctor forms remain available for supervised workflow testing."  (use dynamic count if you mention one)
+AI CONSULT (server, POST /api/consult):
+  Validate question: string, trimmed, 3–1000 chars.
+  Snapshot built on the server from cached data:
+    { totalSyntheticCases, diseaseGroupCounts, diagnosisCounts, anatomicalRegions, sexDistribution, ageGroups, monthlyTrend,
+      redFlagCases: [{ caseId, diagnosis, redFlag, encounterDate }] }
+  Call Gemini (model from GEMINI_MODEL) with systemInstruction EXACTLY:
+  "You are the OrthoClinic AI aggregate data assistant for an academic demonstration. Answer only from the supplied synthetic aggregate dataset. Do not claim these cases represent real clinic prevalence, outcomes, or epidemiology. Do not infer causation, make patient-specific diagnoses, triage individuals, prescribe, or provide treatment instructions. If asked a clinical question, state that this panel is for aggregate service data and direct the user to the Phase 1 clinical knowledge library and a responsible clinician. Show counts and denominators when available. State when the data do not support an answer. Never invent missing values. Return a concise answer and a separate limitations note."
+  User content: "Question: <question>\n\nclinic_data_snapshot (JSON):\n<snapshot JSON>".
+  Use structured output: responseMimeType "application/json" with responseSchema { type OBJECT, properties { answer: STRING, limitations: STRING }, required [answer, limitations] }. temperature 0.2.
+  Return { answer, limitations }. Fallbacks: answer "No answer was returned." / limitations "AI-generated aggregate summary; verify against the source spreadsheet." On Gemini failure return 502 with a calm message "The AI consultation could not be completed." Rate-limit this route (e.g. 10 requests/minute per IP).
+---------------------------------------------------------------------
+7. VIEW: DOCTOR REPORTS
+---------------------------------------------------------------------
+Layout: grid, xl columns [280px, 1fr].
+Left Panel "Report library" sub `${reports.length} generated records`: if none, "No reports yet. Submit a doctor assessment to generate the first draft." Else a button per report (newest first): Case_ID bold, a small pill coloured by tone(Red_Flag_Status or Review_Status) reading "Demo reviewed" if Review_Status includes "demo reviewed", "Reviewed" if it includes "signed", otherwise "Draft"; below it Generated_At (or "Date unavailable"). Selected card has a teal border and light teal bg.
+Right column when a report is selected:
+  1) White card: small teal uppercase "CLINICAL DOCUMENTATION"; bold h3 Case_ID; "Report <Report_ID> · Generated <Generated_At>"; right pill with Review_Status (default "Pending doctor review") coloured by tone.
+     Safety status box (coloured by tone(Red_Flag_Status)): label "Safety status", excerpt(Red_Flag_Status, 320) semibold; if longer than 320 chars a <details> "Read full safety explanation".
+     "Case summary": excerpt(Patient_Summary, 360) with <details> "Expand full summary" when longer.
+  2) 2x2 grid of Note cards: "S · Subjective" (Subjective_S), "O · Objective" (Objective_O), "A · Assessment" (Assessment_A), "P · Plan" (Plan_P).
+  3) 2-col Note cards: "Missing information & data quality" (Missing_Information, limit 170) and "Evidence & clinical guardrails" (Evidence_Notes, limit 190).
+  4) Panel "Patient versions" sub "Synthetic demonstration only · patient release permanently held": two cards side by side.
+       English: title "English patient version", badge "Demo reviewed" (green) if Review_Status includes "demo reviewed" else "HOLD" (amber), text Patient_Version_EN (fallback "English patient draft not generated.").
+       Arabic: container dir="rtl", title "النسخة العربية للمريض", badge "مراجعة تجريبية" (green) if demo reviewed else "موقوفة — عرض تجريبي فقط" (amber), text Patient_Version_AR right-aligned with generous line height (leading-8) (fallback "لم يتم إنشاء النسخة العربية."). Use a font that renders Arabic well (e.g. Noto Naskh Arabic / Cairo from Google Fonts) for the Arabic block only.
+     Below: grey box "AI consistency check: <Patient_Version_QA or 'No AI consistency check recorded. Doctor must review both language versions independently.'>" then a line break and "Release status: HOLD — SYNTHETIC DEMONSTRATION ONLY; NO PATIENT RELEASE".
+  5) Panel "Demo clinician review" sub "Synthetic academic simulation only": paragraph "Review the SOAP draft, safety status, missing information, evidence notes, and both patient-language versions. Compare them with the synthetic source case in the Cases and Doctor_Responses worksheets. This records an academic demo review only; it is not a real-patient clinical signature or permission to release a report."
+       If selected.Doctor_Reviewer exists show a green box: "Demo review recorded by <b>name</b> · <Doctor_Signoff_Date> · synthetic case only".
+       If demoEligible: label "Demo reviewer name", text input placeholder "Enter your name for the academic demonstration", checkbox text "I confirm that I reviewed this synthetic demonstration report for academic evaluation. This is not a real-patient approval or release authorization.", button "Record demo review" ("Saving demo review…" while saving), disabled unless name is non-empty AND checkbox ticked AND not saving AND Review_Status does not already include "reviewed" or "signed". Status message line below.
+       Else show an amber box: "Demo review recording is restricted to synthetic cases ORTHO-003 and ORTHO-004. Other reports cannot be signed from this prototype."
+  6) Grey small footer text: readable(AI_Disclaimer, "AI documentation support only. Not a diagnosis or treatment order. Doctor verification and sign-off required.")
+If no report exists: Panel "No report selected" sub "Doctor output": "Choose a report from the library to review it."
+Changing the selected report resets reviewer name, checkbox and message.
+SIGN-OFF (server, POST /api/signoff) — enforce ALL of these server-side, return 4xx JSON { error } on failure:
+  1. reportId must exist in a FRESH read of SOAP_Reports (bypass cache).
+  2. The report's Case_ID must match /^ORTHO-00[34]$/.
+  3. reviewer trimmed, 2–80 chars; attested must be true.
+  4. Patient_Version_EN and Patient_Version_AR must both be non-empty ("Both English and Arabic patient drafts must exist before demo review.").
+  5. Review_Status must not already include "reviewed" or "signed" ("This report already has a review record.").
+  Write with spreadsheets.values.batchUpdate, valueInputOption "USER_ENTERED", to the report's real sheet row (_row):
+    'SOAP_Reports'!L{row}:N{row} = ["DEMO REVIEWED — SYNTHETIC ONLY", reviewer, new Date().toISOString()]
+    'SOAP_Reports'!R{row}:R{row} = ["HOLD — DEMONSTRATION ONLY; NOT FOR PATIENT RELEASE"]
+  (Use header-resolved columns as described in section 2, fall back to L:N and R.)
+  After a successful write, invalidate the cache, and return { ok: true }. The client then shows "Synthetic demo review recorded. Patient release remains on HOLD." clears the form and refetches. On Sheets failure show "Sign-off was not saved (Google Sheets <status>)."
+  Serialize writes (a simple mutex) so two clicks cannot double-write.
+---------------------------------------------------------------------
+8. VIEW: KPIs & WORKFLOWS (view=operations)
+---------------------------------------------------------------------
+Panel "KPI definitions & traceability" sub "Live definitions loaded from the connected KPI_Definitions worksheet":
+  helper text "Each card displays the measure, plain-language definition and recorded calculation. Use the source worksheet to inspect or edit the authoritative definitions." + teal outlined link "Open KPI_Definitions worksheet ↗" (new tab, to the KPI_Definitions gid, gid fallback 1917884117).
+  If none: "KPI definitions are not available. Refresh the dashboard or inspect the source worksheet." Else 2-column cards: KPI_Name (semibold), Definition, then a divider and a tiny teal uppercase "How it is counted" with Calculation.
+  Amber note: "Interpretation note: these are prototype process/documentation measures. They are not independently validated diagnostic-accuracy, safety or patient-outcome measures."
+Panel "Clinical workflow" sub "Patient-to-clinician documentation pathway": six step cards "STEP 01..06":
+  01 Patient intake — Patient submits the structured intake form.
+  02 Case record — Intake data is stored in the connected Google Sheet.
+  03 AI support — AI-assisted pathway and assessment support is generated for review.
+  04 Doctor assessment — Clinician completes the doctor assessment and verifies case details.
+  05 SOAP draft — Automation creates a draft SOAP note and flags missing information.
+  06 Human approval gate — Named clinician checks, edits and signs; patient release remains on hold until authorised.
+  Amber note: "Safety gate: generated notes are drafts. The prototype does not authorise autonomous diagnosis, prescribing, triage decisions or unsigned patient communication."
+Panel "Automation workflow" sub "Triggered SOAP drafting and scheduled operational summaries": two cards.
+  Card 1 "SOAP drafter · event-triggered": ordered list: 1. New doctor-response row arrives. 2. Automation matches the exact Case ID. 3. SOAP draft and missing-data/red-flag notes are generated. 4. Draft is saved for clinician review; it is not released to the patient. Footnote: "Demo runs for ORTHO-003 and ORTHO-004 were recorded as successful synthetic tests."
+  Card 2 "Scheduled summaries": "Daily · 8:00 AM: clinic digest of synthetic/admin activity." "Weekly · Sunday 9:00 AM: bounded guideline-source watch." "Delivery: scheduled email receipt must be verified separately; draft tests do not prove delivery."
+  Two links: "Open automation run log ↗" (Automation_Run_Log gid, fallback 492849150) and "Open project workbook ↗" (workbook root).
+IMPORTANT: the automations themselves (SOAP drafting when a Doctor_Responses row arrives, the daily clinic digest, the weekly guideline watcher) run OUTSIDE this app (they are Zapier automations that read and write the same Google Sheet). Do NOT try to re-implement them. This app only reads what they write. Add a short note in the README saying so.
+---------------------------------------------------------------------
+9. VIEW: PHASE 1 LIBRARY (view=phase1)
+---------------------------------------------------------------------
+State: selected disease template id, default "back".
+Panel "Phase 1 · Clinical knowledge library" sub "Doctor-facing reference and structured intake workspace": two cards.
+  Card A: label "Validated report"; title "OrthoClinic Phase 1 Evidence Review · 14 pages"; text "Contains five condition groups, clinical overviews, red flags, pathways, bibliography, five structured doctor-intake templates, 20 prompts and the validation addendum. Some evidence and local adaptation gaps remain explicitly open."; amber note "The source PDF is stored in the owner's ChatGPT Library. A dashboard download link is pending confirmation of who should have file access."  (do not invent a download link)
+  Card B: label "Clinical intake entry points"; title "Start a supervised synthetic workflow"; text "The patient form captures pre-visit information. The doctor form records clinician assessment. The disease-specific checklists below are the doctor-facing structured templates from Phase 1."; buttons: dark "Open patient intake form ↗" -> https://docs.google.com/forms/d/e/1FAIpQLSfpemdP82l35A3slT5MDEveunMmYwGxETFTJQVCl8S3PQU3-A/viewform ; outlined "Open doctor assessment form ↗" -> https://docs.google.com/forms/d/e/1FAIpQLSdQgNYzonq366dhC1v5XJIPlSOQScLGMI0Vbo6z5Rud8RA7gQ/viewform
+  Amber note: "Use restriction: these forms and templates are for synthetic demonstration and supervised review only. Do not enter identifiable patient information or use this prototype for clinical decisions until privacy, institutional governance, local pathways, security and independent clinician approval are complete."
+Panel "Disease-specific doctor intake" sub "Select a condition to display its structured clinical checklist": pill buttons for the five templates (active = teal border/bg); below, a 2-column grid of cards (section title + bullet list). Under the grid, the tiny note: "Common header for all templates: case ID/encounter date; clinician name/role; patient age/recorded sex; history source/reliability; chief complaint/patient goal; comorbidities/operations; medicines/allergies/anticoagulants; vitals if obtained; consent/interpreter/chaperone where applicable."
+Panel "Prompt library and evidence registers" sub "Linked to the authoritative Phase 1 worksheets": 2-column link cards, each opens the worksheet tab in a new tab (use /api/meta gids; fallback gids in brackets):
+  "20-prompt library" -> Phase1_Prompt_Library [890889380] — "Intake, differential diagnosis, work-up and patient education prompts across all five disease groups."
+  "Clinical pathways" -> Clinical_Pathways [1292264657] — "Condition-specific pathway register, including cervical red flags and rotator-cuff assessment."
+  "Evidence register" -> Evidence_Register [1225242072] — "E01–E30 source register with evidence identifiers and verification status."
+  "Source audit" -> Source_Audit [1936876678] — "What was checked, source status, date/version and remaining verification actions."
+  "Prompt traceability" -> Phase1_Traceability [477980240] — "20 stable prompt IDs, objectives, evidence links, scoring attribution and missing metadata."
+  "Local adaptation gaps" -> Local_Adaptation_Gaps [257032032] — "Facility-specific pathways, formulary, referrals, privacy, security and validation actions."
+  (The original app had two slightly different gids for Local_Adaptation_Gaps. Always trust the gid from /api/meta.)
+Panel "Phase 1 assessment and boundaries" sub "Recorded user-reviewed prompt test outcomes": 4 small stat boxes: Intake 25/25, Differential 25/25, Work-up 21/25 (amber border), Education 25/25. Bold line "Recorded total: 96/100 · 20 user-reviewed synthetic prompt tests." Text: "Not independent validation or evidence of diagnostic accuracy. Four work-up prompts scored 4/5, but the source record does not identify which disease-specific prompts received those scores. The original report retains unresolved full-text review, cervical red-flag detail, rotator-cuff surgical criteria and local Egyptian pathway gaps." Button "Open full assessment traceability" -> switches to view=traceability.
+INTAKE TEMPLATES (static data, copy verbatim into a constants file):
+[
+ { id:"back", name:"Low back pain / sciatica / neck pain", sections:[
+  {title:"Symptoms", items:["Onset/date, duration, location, radiation, side, character/severity, progression, aggravating/relieving factors and prior episodes."]},
+  {title:"Neurology", items:["Weakness, sensory change, gait/balance, bilateral symptoms, hand clumsiness (neck), radicular distribution and progression/time course."]},
+  {title:"Serious-pathology screen", items:["Bladder retention/new incontinence, bowel dysfunction, saddle sensory change, bilateral symptoms, fever/infection risks, cancer history, weight loss, immunosuppression and significant trauma."]},
+  {title:"Function and relevant history", items:["Walking, sleep, work, lifting, self-care, falls, occupational load and patient goals; previous spine disease/surgery, malignancy, infection, osteoporosis/fracture risk, immunosuppression, medicines and allergies."]},
+  {title:"Examination", items:["Gait, posture, spinal inspection/palpation, range, motor power by level, dermatomal sensation, reflexes, relevant nerve-tension tests; document items not assessed."]},
+  {title:"Investigations and plan", items:["Prior imaging/reports; tests and why they change management; working diagnosis/differential; red flags present/absent/uncertain; source/version; escalation, safety-net and follow-up."]} ]},
+ { id:"tendon", name:"Tendinopathy / bursitis / overuse", sections:[
+  {title:"Structure and symptoms", items:["Exact tendon/bursa/joint and side; onset/duration; traumatic or gradual; pain location; load-related pattern; night/rest pain; swelling and stiffness."]},
+  {title:"Load and risk", items:["Occupation/sport; recent load change; repetitive/overhead activity; previous injury; relevant systemic disease/medicines; prior injection/treatment and response."]},
+  {title:"Function", items:["Overhead reach, lifting, grip, walking/running, stairs or task-specific limits; sleep/work impact and patient goal."]},
+  {title:"Red flags and alternatives", items:["Acute traumatic loss of function/marked weakness; suspected rupture; fever/systemic illness; spreading erythema; severe pain out of proportion; neurovascular symptoms; referred symptoms."]},
+  {title:"Examination", items:["Inspection, swelling/deformity, palpation site, active/passive range, resisted movements, strength, task function, special tests with exact result and distal neurovascular status."]},
+  {title:"Investigations and plan", items:["Prior imaging/reports and reason for new imaging; prior rehabilitation/injections; working diagnosis/differential; guideline/source/version; escalation and review."]} ]},
+ { id:"fracture", name:"Fractures", sections:[
+  {title:"Mechanism and timing", items:["Date/time, mechanism, energy, fall height/speed, direct/indirect force, crush, time since injury, first aid and transfer."]},
+  {title:"Injury description", items:["Bone/site/side; suspected pattern; associated dislocation; wound site/size/contamination; possible communication with fracture; photographs only per local policy."]},
+  {title:"Patient factors", items:["Baseline mobility, osteoporosis/fragility, prior fracture, diabetes/vascular disease, smoking, anticoagulants, allergies and tetanus status."]},
+  {title:"Limb threat", items:["Open wound, gross contamination, absent/reduced pulse, delayed capillary refill, progressive sensory/motor deficit, severe pain or pain on passive stretch, tense compartment, bleeding/systemic instability."]},
+  {title:"Examination", items:["Primary survey if indicated; deformity/skin/swelling/compartments; pulses/capillary refill; named-nerve motor/sensory findings; repeat neurovascular check after splint/reduction with time."]},
+  {title:"Imaging and immediate actions", items:["Radiographs/views; CT reason; vascular imaging if indicated; analgesia/immobilisation; wound cover; antibiotic/time if open fracture; tetanus action; specialist contact/transfer."]},
+  {title:"Assessment and plan", items:["Classification only if supported; open/closed status; neurovascular status; pathway/version; definitive plan; monitoring and follow-up."]} ]},
+ { id:"oa", name:"Osteoarthritis", sections:[
+  {title:"Joint and symptoms", items:["Joint(s)/side; onset/duration; activity pain; morning stiffness duration; rest/night pain; swelling; instability/locking; progression and previous injury."]},
+  {title:"Function and impact", items:["Walking distance, stairs, transfers, hand function, work/ADLs, sleep, aids, falls, quality-of-life impact and patient priorities."]},
+  {title:"Relevant history", items:["Previous joint surgery/injury; inflammatory/crystal disease history; comorbidities; medicines/allergies; previous exercise/physio/aids/injections/surgery and response."]},
+  {title:"Red flags and alternatives", items:["Hot/red swollen joint; fever/systemic illness; inability to bear weight; acute major change; trauma; inflammatory/systemic features; suspected infection/crystal arthritis."]},
+  {title:"Examination", items:["Gait, alignment/deformity, effusion/swelling, warmth, tenderness, range, crepitus, stability, functional test and relevant neurovascular findings."]},
+  {title:"Investigations and plan", items:["Clinical criteria considered; prior imaging/report; reason imaging is atypical/needed; aspiration/labs if alternative diagnosis suspected; working diagnosis/differential; guideline/version; agreed plan and review."]} ]},
+ { id:"cts", name:"Carpal tunnel syndrome", sections:[
+  {title:"Symptoms", items:["Hand/side; median distribution; numbness/tingling/pain; nocturnal symptoms; duration/frequency; progression; hand dominance; provocation/relief."]},
+  {title:"Function", items:["Dropping objects; grip/pinch; fine motor tasks; work/sleep impact; perceived thenar weakness/atrophy and patient goal."]},
+  {title:"Risk and history", items:["Pregnancy, diabetes, thyroid disease, inflammatory arthritis, prior wrist fracture/trauma, repetitive wrist loading, prior CTS treatment/surgery, medicines and comorbidities."]},
+  {title:"Urgent screen", items:["Rapidly progressive sensory/motor deficit; acute onset after trauma/distal radius fracture; severe persistent deficit; alternative nerve/neck pathology."]},
+  {title:"Examination", items:["Thenar bulk; thumb abduction/opposition strength; median sensory distribution; two-point discrimination if used; Phalen/Tinel/Durkan results with side; other nerve/cervical assessment if indicated."]},
+  {title:"Diagnostic support and plan", items:["CTS-6 components and total if used; prior nerve conduction/ultrasound report and reason; uncertainty/atypical features; clinical probability; differential; guideline/version; agreed plan, safety-net and follow-up."]} ]}
+]
+---------------------------------------------------------------------
+10. VIEW: PHASE 1 ASSESSMENT (view=traceability)
+---------------------------------------------------------------------
+Panel "Recorded Phase 1 assessment" sub "User-reviewed synthetic prompt tests · 18 December 2026": four stat cards:
+  "Structured intake" 25/25 — "5 prompts · all 5/5"
+  "Differential diagnosis" 25/25 — "5 prompts · all 5/5"
+  "Guideline-based work-up" 21/25 (amber border) — "4×4/5 + 1×5/5; mapping not retained"
+  "Patient education" 25/25 — "5 prompts · all 5/5"
+  Grey box: bold "Overall recorded result: 96/100" then: "This is the subsequent user-reviewed result recorded in the 18 Dec 2026 addendum. Earlier pages of the report show the 20-prompt register as NOT RUN; the later addendum supersedes that status. The report does not preserve raw outputs or original runtime metadata. A prior conversation summary records a preliminary 4/5 work-up score for each of the five disease groups (95/100 overall), which conflicts with the later final addendum (21/25 work-up; 96/100). The final 5/5 work-up prompt cannot be identified; no individual final score is assigned." and amber: "The work-up category total is known, but the four 4/5 scores cannot be assigned to individual disease groups. No score allocation has been invented."
+Panel "Auditable project registers" sub "Connected Google Sheet · opens in a new tab": 2-column link cards (gid from /api/meta):
+  Phase1_Traceability — "20 stable prompt IDs, objectives, score attribution, evidence links and metadata limitations."
+  Phase1_Prompt_Library — "Archived transcription of the 20 disease-specific prompts; archive version is not claimed to be the original run-time version."
+  Local_Adaptation_Gaps — "15 evidence-based gaps, actions, accountable roles and closure evidence."
+  Source_Audit — "30 evidence sources with what was checked, audit status, date/version and next action."
+  Assessment_Metadata — "Source of truth for assessment date, score aggregates, known metadata and unavailable historical artifacts."
+  Clinical_Pathways — "Separate neck-pain red-flag pathway and adult rotator-cuff evidence pathway added."
+Panel "Evidence and local adaptation findings": bullets:
+  - "Neck pain is separated from lumbar NG59. DHA 2024 red-flag detail is extracted, but it is telehealth guidance from Dubai—not Egyptian in-person policy."
+  - "AAOS 2025 full rotator-cuff CPG has been opened and key recommendations reviewed. No universal surgery threshold is encoded; local shoulder-surgeon approval remains required."
+  - "Egyptian GAHAR governance standards, EDA Essential Medicine List 2025 and EDA formulary catalogue are recorded. They do not establish the stock, referral destinations, imaging access or formulary of a particular clinic."
+  - "AAOS CTS 2024 does not state the numeric CTS-6 cutoffs previously attributed to it. The register now warns against quoting those thresholds or PPV as AAOS recommendations without a separate validated source."
+  - "Source_Audit distinguishes full-text review, selected recommendation review, metadata-only checks and sources not reverified."
+Panel "Non-negotiable deployment blockers": bullets:
+  - "Facility-specific emergency/specialist referral directory, transfer agreements and 24/7 escalation contacts."
+  - "Approved local imaging, laboratory/aspiration, physiotherapy and orthopaedic medication/antimicrobial formularies."
+  - "Independent orthopaedic review and signed approval of every adopted pathway."
+  - "Egyptian privacy/legal review, DPO assessment, data-flow mapping, required PDPC licences/permits and independent security testing before identifiable patient data."
+  - "Ethics-approved prospective validation before any diagnostic-accuracy, safety or clinical-effectiveness claims."
+  amber footer: "The prototype remains synthetic-only and draft-support only. This dashboard is not a clinical deployment approval."
+Panel "20-prompt evidence register" sub "Linked source register": "Each prompt has a stable ID, disease group, category, objective, recorded result, assessment date, reviewer/model metadata limits, raw-output trace status, and Evidence Register IDs." + link "Open Phase1_Traceability in Google Sheets".
+Panel "Remaining evidence and deployment gaps": bullets:
+  - "Individual work-up score attribution, exact model/version, prompt-level transcript IDs, and criterion-level reason for each 4/5 were not retained in the source assessment."
+  - "Egyptian institutional referral pathways, investigation availability, and formulary remain unverified because no local institutional protocol was supplied."
+  - "Neck-pain regional comparator added (DHA 2024; E22); AAOS adult rotator-cuff CPG 2025 (E23) and HAS surgery guidance 2026 (E24) added. Full recommendation-level reconciliation and local review remain open."
+  - "Independent orthopaedic review, formal privacy/legal/institutional approval, and prospective validation remain outstanding before any real-patient use."
+Reference IDs for context: Prompt IDs are LBP01–LBP04, TEN01–TEN04, FRA01–FRA04, OA01–OA04, CTS01–CTS04; assessment label PH1-USER-REVIEWED-2026-12-18 (a filing label, not an original execution ID). Do not fabricate any per-prompt scores; if a per-prompt table is shown it must come only from the Phase1_Traceability sheet.
+---------------------------------------------------------------------
+11. VIEW: PROJECT DATA (view=library)
+---------------------------------------------------------------------
+Panel "Project data library" sub "Live worksheets · refreshed with the dashboard": text "Browse the project records below. Each register shows up to 12 rows. Patient intake submissions and potentially identifiable clinical records are deliberately excluded from this general view." Then a responsive grid (2 / 4 columns) of tiles, one per project table: name with underscores replaced by spaces, big record count, tiny "records loaded".
+Panel "Synthetic orthopaedic cases" sub "Cases worksheet · first 30 records": table with columns Case ID, Disease Group, Anatomical Region, Primary Diagnosis, Red Flags (cells use excerpt(value,180), full text in a title tooltip); caption "Showing N of M case records." (N = min(30, M)).
+Then one Panel per project table: title = name with spaces, sub `${rows.length} records · Google Sheets source`; line "Showing up to 12 records; long cells are shortened." and a teal underlined link "Open full workbook ↗" (workbook root); if no rows "No records in this worksheet yet."; else a horizontally scrollable table with all columns except _row (header underscores -> spaces, cells excerpt(value,220) with title tooltip), max 12 rows, max-w-xs cells.
+Amber note at bottom: "Synthetic case and prompt-test material is for academic demonstration only. Evidence entries may be partially verified or incomplete; check each record's status and limitations."
+---------------------------------------------------------------------
+12. DESIGN SYSTEM
+---------------------------------------------------------------------
+Deep navy/slate for identity and primary controls (slate-900), muted teal (teal-600/700/800) as accent, white cards on a light slate-50 page, restrained amber and rose for review/urgent states, green only for completed demo review. Generous whitespace, consistent p-5 card padding, comfortable line-height (leading-6/7), rounded-2xl cards, rounded-xl controls. No decorative gradients, no oversized hero, no excessive all-caps branding. Text wraps inside cards (break-words), no horizontal overflow except inside table scroll containers. Responsive: columns stack on narrow screens. Dark mode: page slate-900, cards slate-800 with slate-700 borders (borders, not shadows, separate surfaces in dark), high-contrast text. Accessible: aria-labels on the donut, role="alert" on errors, role="status" on messages, visible focus rings, buttons are real <button>, external links open in a new tab with rel="noreferrer".
+---------------------------------------------------------------------
+13. FILE STRUCTURE (suggested)
+---------------------------------------------------------------------
+  server.ts                 Express app, routes, cache, rate limit, mutex
+  server/sheets.ts          googleapis client, batchGet, rowsOf, case mapping, write-back, meta
+  server/gemini.ts          consult call, schema, system instruction
+  src/App.tsx               shell, header, tabs, URL state, theme
+  src/lib/helpers.ts        clean, readable, excerpt, tone, count, derived stats
+  src/lib/templates.ts      INTAKE_TEMPLATES
+  src/components/           Panel, Metric, Bars, Donut, Note
+  src/views/                Overview, DoctorReports, Operations, Phase1Library, Traceability, ProjectData
+  README.md                 setup steps (below)
+  .env.example              variable names only, no values
+README setup steps to include:
+  1. In Google Cloud, create a service account, enable the Google Sheets API, create a JSON key.
+  2. Put the JSON (single line) into the AI Studio Secret GOOGLE_SERVICE_ACCOUNT_JSON.
+  3. Share BOTH spreadsheets with the service account's client_email as Editor.
+  4. Add GEMINI_API_KEY as a Secret.
+  5. Confirm the cases tab name is exactly orthopedic_clinic_43_redflags (change CASES_TAB if renamed).
+  6. Open /api/health to verify; then open the app.
+  Note that the Zapier automations (SOAP drafter, daily digest, weekly guideline watcher) keep running separately and are not part of this app.
+If full-stack hosting is unavailable in this environment, say so clearly at the top of your answer and instead provide: (a) the Express server as a standalone project I can deploy to Cloud Run, and (b) the front end pointed at its URL via VITE_API_BASE. Do NOT put the service-account key or the Gemini key in client code under any circumstances.
+---------------------------------------------------------------------
+14. ACCEPTANCE CHECKLIST (verify before finishing)
+---------------------------------------------------------------------
+[ ] /api/health reports sheetsReachable true and geminiConfigured true.
+[ ] Overview shows non-zero Synthetic case log, charts populated, safety queue lists red-flag cases (those with "urgent", "red flag" or "cauda equina" in Red_Flags).
+[ ] Case source reads the tab orthopedic_clinic_43_redflags (no HTTP 400).
+[ ] Doctor reports lists SOAP drafts newest first, TEST- rows hidden, English and Arabic versions render (Arabic right-to-left).
+[ ] Demo review writes to SOAP_Reports L:N and R only for ORTHO-003/004; any other case or a duplicate attempt is rejected by the SERVER with a clear message.
+[ ] AI consultation answers from aggregate data only, returns answer + limitations, and refuses patient-specific clinical advice.
+[ ] All 6 tabs work, URL ?view= and ?report= deep links work, Back/Forward work, theme toggle works in both modes.
+[ ] No secret appears in any client bundle or network response.
+[ ] No hard-coded case counts; no invented clinical scores; Patient_Responses is never read.
+Now build the whole thing.
+=====================================================================
+END OF PROMPT
+=====================================================================
+Details
+File
+OrthoClinic AI - Google AI Studio Port Prompt.txt
+File path
+/Mine/OrthoClinic AI - Google AI Studio Port Prompt.txt
+Action
+created
+Version
+1
+Tool call ID: toolu_bdrk_01N8RKLXELGY6vay5Ee3iS1b
+I wrote the full prompt for Google AI Studio's Build mode. I haven't tried it in AI Studio, so I can't say yet that the result will work first time.
+
+AI Studio port prompt
+Mine
+
+Open the file, select all, and paste everything between the two ===== banner lines into AI Studio.
+
+What the prompt covers
+
+Back end: an Express server (/api/data, /api/consult, /api/signoff, /api/meta, /api/health) replaces the Zapier connection. It reads Google Sheets with a service account.
+AI consult: the Zapier "AI by Zapier" step becomes Gemini. The system instruction is word for word, and it returns structured answer and limitations fields.
+Sign-off rules: the rules are enforced on the server, not only in the page. It allows only ORTHO-003 and ORTHO-004, needs a reviewer name and attestation, rejects duplicates, and always keeps the patient report on HOLD.
+Data logic: it includes the exact sheet and tab names, including the orthopedic_clinic_43_redflags fix, and the column mappings. It also covers the region regexes, age bands, red-flag regex and the filter that hides TEST- rows.
+All six views: it has the full text, labels, links, the five intake checklists, the 96/100 assessment wording and the deployment blockers. The Arabic right-to-left panel, dark mode and URL deep links are included too.
+Setup and checks: it has the README steps, the secrets list and an acceptance checklist.
+What you need to do in AI Studio
+
+In Google Cloud, create a service account, enable the Sheets API, and create a JSON key.
+Add that key as the Secret GOOGLE_SERVICE_ACCOUNT_JSON, and your Gemini key as GEMINI_API_KEY.
+Share both spreadsheets with the service account's email as Editor. Without this, the app shows "Data connection unavailable".
+Limits
+
+Zapier automations: the SOAP drafter, daily digest and weekly guideline watcher don't move over. They stay in Zapier and keep writing to the same sheet. The new app only reads what they write.
+Hosting: AI Studio's full-stack support has changed over time. If it can't host a Node server, the prompt tells it to say so and give you a Cloud Run-ready server plus a front end instead.
+Disease groups: the sheet has no disease-group column, so the groups are still the individual diagnoses. I noted this in the prompt rather than inventing a mapping.
+Case counts: I told it to use the real row count instead of the hard-coded "44" and "30".
+Google Sheet links: the prompt reads each tab's gid from the API. The old app had two different gids for the same tab.
+
+Ready for input
+OrthoClinic AI | Clinical Command Center
+
+Ask a followup...
+
+
+Claude Sonnet 5.5
+
+
+
+OrthoClinic AI | Clinical Command Center | Sidekick

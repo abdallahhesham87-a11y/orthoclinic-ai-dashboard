@@ -1,0 +1,6 @@
+{
+  "name": "OrthoClinic AI | Clinical Command Center",
+  "description": "Academic orthopaedic clinical documentation prototype preserving the SOAP report library, Phase 1 assessment traceability, evidence registers, clinical pathways, and Google Sheets references.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

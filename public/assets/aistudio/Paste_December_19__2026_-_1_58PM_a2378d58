@@ -1,0 +1,196 @@
+App | Sidekick
+Viewed
+Edited
+Zapier
+Dashboards
+Beta
+OrthoClinic AI | Clinical Command Center
+
+
+
+
+
+
+Share
+
+314
+315
+316
+317
+318
+319
+320
+321
+322
+323
+324
+325
+326
+327
+328
+329
+330
+331
+332
+333
+334
+335
+336
+337
+338
+339
+340
+341
+342
+343
+344
+345
+346
+347
+348
+349
+350
+351
+352
+353
+354
+355
+356
+357
+358
+359
+360
+361
+362
+363
+364
+365
+366
+367
+368
+369
+370
+371
+372
+373
+374
+375
+376
+377
+378
+379
+380
+381
+382
+383
+384
+385
+386
+387
+388
+389
+390
+391
+392
+393
+394
+395
+396
+397
+398
+399
+400
+401
+      <div className="grid gap-3 sm:grid-cols-2">
+       <a href="https://docs.google.com/spreadsheets/d/1foIbQyVBORORsn8s1lMZ59WKBVyC4ZRq2ImhgeTkI6U/edit#gid=890889380" target="_blank" rel="noreferrer" className="rounded-xl border border-slate-200 p-4 hover:border-teal-500 dark:border-slate-700"><b className="text-sm text-slate-900 dark:text-white">20-prompt library</b><p className="mt-1 text-xs leading-5 text-slate-500 dark:text-slate-400">Intake, differential diagnosis, work-up and patient education prompts across all five disease groups.</p></a>
+       <a href="https://docs.google.com/spreadsheets/d/1foIbQyVBORORsn8s1lMZ59WKBVyC4ZRq2ImhgeTkI6U/edit#gid=1292264657" target="_blank" rel="noreferrer" className="rounded-xl border border-slate-200 p-4 hover:border-teal-500 dark:border-slate-700"><b className="text-sm text-slate-900 dark:text-white">Clinical pathways</b><p className="mt-1 text-xs leading-5 text-slate-500 dark:text-slate-400">Condition-specific pathway register, including cervical red flags and rotator-cuff assessment.</p></a>
+       <a href="https://docs.google.com/spreadsheets/d/1foIbQyVBORORsn8s1lMZ59WKBVyC4ZRq2ImhgeTkI6U/edit#gid=1225242072" target="_blank" rel="noreferrer" className="rounded-xl border border-slate-200 p-4 hover:border-teal-500 dark:border-slate-700"><b className="text-sm text-slate-900 dark:text-white">Evidence register</b><p className="mt-1 text-xs leading-5 text-slate-500 dark:text-slate-400">E01–E30 source register with evidence identifiers and verification status.</p></a>
+       <a href="https://docs.google.com/spreadsheets/d/1foIbQyVBORORsn8s1lMZ59WKBVyC4ZRq2ImhgeTkI6U/edit#gid=1936876678" target="_blank" rel="noreferrer" className="rounded-xl border border-slate-200 p-4 hover:border-teal-500 dark:border-slate-700"><b className="text-sm text-slate-900 dark:text-white">Source audit</b><p className="mt-1 text-xs leading-5 text-slate-500 dark:text-slate-400">What was checked, source status, date/version and remaining verification actions.</p></a>
+       <a href="https://docs.google.com/spreadsheets/d/1foIbQyVBORORsn8s1lMZ59WKBVyC4ZRq2ImhgeTkI6U/edit#gid=477980240" target="_blank" rel="noreferrer" className="rounded-xl border border-slate-200 p-4 hover:border-teal-500 dark:border-slate-700"><b className="text-sm text-slate-900 dark:text-white">Prompt traceability</b><p className="mt-1 text-xs leading-5 text-slate-500 dark:text-slate-400">20 stable prompt IDs, objectives, evidence links, scoring attribution and missing metadata.</p></a>
+       <a href="https://docs.google.com/spreadsheets/d/1foIbQyVBORORsn8s1lMZ59WKBVyC4ZRq2ImhgeTkI6U/edit#gid=257032032" target="_blank" rel="noreferrer" className="rounded-xl border border-slate-200 p-4 hover:border-teal-500 dark:border-slate-700"><b className="text-sm text-slate-900 dark:text-white">Local adaptation gaps</b><p className="mt-1 text-xs leading-5 text-slate-500 dark:text-slate-400">Facility-specific pathways, formulary, referrals, privacy, security and validation actions.</p></a>
+      </div>
+     </Panel>
+     <Panel title="Phase 1 assessment and boundaries" sub="Recorded user-reviewed prompt test outcomes">
+      <div className="grid gap-3 sm:grid-cols-4"><div className="rounded-xl border border-slate-200 p-3 dark:border-slate-700"><div className="text-xs text-slate-500">Intake</div><div className="mt-1 text-xl font-semibold">25/25</div></div><div className="rounded-xl border border-slate-200 p-3 dark:border-slate-700"><div className="text-xs text-slate-500">Differential</div><div className="mt-1 text-xl font-semibold">25/25</div></div><div className="rounded-xl border border-amber-200 p-3 dark:border-amber-900"><div className="text-xs text-slate-500">Work-up</div><div className="mt-1 text-xl font-semibold">21/25</div></div><div className="rounded-xl border border-slate-200 p-3 dark:border-slate-700"><div className="text-xs text-slate-500">Education</div><div className="mt-1 text-xl font-semibold">25/25</div></div></div>
+      <p className="mt-3 text-sm font-semibold text-slate-900 dark:text-white">Recorded total: 96/100 · 20 user-reviewed synthetic prompt tests.</p>
+      <p className="mt-2 text-xs leading-5 text-slate-600 dark:text-slate-300">Not independent validation or evidence of diagnostic accuracy. Four work-up prompts scored 4/5, but the source record does not identify which disease-specific prompts received those scores. The original report retains unresolved full-text review, cervical red-flag detail, rotator-cuff surgical criteria and local Egyptian pathway gaps.</p>
+      <button onClick={()=>{setView("traceability",{history:"push"});setReportId(null);}} className="mt-3 rounded-lg border border-teal-300 px-3 py-2 text-xs font-semibold text-teal-800 hover:bg-teal-50 dark:border-teal-800 dark:text-teal-200">Open full assessment traceability</button>
+     </Panel>
+    </div>}
+    {!loading&&!error&&currentView==="traceability"&&<div className="space-y-5">
+     <Panel title="Recorded Phase 1 assessment" sub="User-reviewed synthetic prompt tests · 18 December 2026">
+      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+       <div className="rounded-xl border border-slate-200 p-4 dark:border-slate-700"><div className="text-xs text-slate-500">Structured intake</div><div className="mt-1 text-2xl font-semibold">25/25</div><div className="text-xs text-slate-500">5 prompts · all 5/5</div></div>
+       <div className="rounded-xl border border-slate-200 p-4 dark:border-slate-700"><div className="text-xs text-slate-500">Differential diagnosis</div><div className="mt-1 text-2xl font-semibold">25/25</div><div className="text-xs text-slate-500">5 prompts · all 5/5</div></div>
+       <div className="rounded-xl border border-amber-200 p-4 dark:border-amber-900"><div className="text-xs text-slate-500">Guideline-based work-up</div><div className="mt-1 text-2xl font-semibold">21/25</div><div className="text-xs text-slate-500">4×4/5 + 1×5/5; mapping not retained</div></div>
+       <div className="rounded-xl border border-slate-200 p-4 dark:border-slate-700"><div className="text-xs text-slate-500">Patient education</div><div className="mt-1 text-2xl font-semibold">25/25</div><div className="text-xs text-slate-500">5 prompts · all 5/5</div></div>
+      </div>
+      <div className="mt-4 rounded-xl border border-slate-200 bg-slate-50 p-4 text-sm dark:border-slate-700 dark:bg-slate-900"><b>Overall recorded result: 96/100</b><p className="mt-2 text-xs leading-6 text-slate-600 dark:text-slate-300">This is the subsequent user-reviewed result recorded in the 18 Dec 2026 addendum. Earlier pages of the report show the 20-prompt register as NOT RUN; the later addendum supersedes that status. The report does not preserve raw outputs or original runtime metadata. A prior conversation summary records a preliminary 4/5 work-up score for each of the five disease groups (95/100 overall), which conflicts with the later final addendum (21/25 work-up; 96/100). The final 5/5 work-up prompt cannot be identified; no individual final score is assigned.</p><p className="mt-2 text-xs leading-6 text-amber-800 dark:text-amber-200">The work-up category total is known, but the four 4/5 scores cannot be assigned to individual disease groups. No score allocation has been invented.</p></div>
+     </Panel>
+     <Panel title="Auditable project registers" sub="Connected Google Sheet · opens in a new tab">
+      <div className="grid gap-3 sm:grid-cols-2">
+       <a href="https://docs.google.com/spreadsheets/d/1foIbQyVBORORsn8s1lMZ59WKBVyC4ZRq2ImhgeTkI6U/edit#gid=477980240" target="_blank" rel="noreferrer" className="rounded-xl border border-slate-200 p-4 hover:border-teal-500 dark:border-slate-700"><b className="text-sm">Phase1_Traceability</b><p className="mt-1 text-xs leading-5 text-slate-500">20 stable prompt IDs, objectives, score attribution, evidence links and metadata limitations.</p></a>
+       <a href="https://docs.google.com/spreadsheets/d/1foIbQyVBORORsn8s1lMZ59WKBVyC4ZRq2ImhgeTkI6U/edit#gid=890889380" target="_blank" rel="noreferrer" className="rounded-xl border border-slate-200 p-4 hover:border-teal-500 dark:border-slate-700"><b className="text-sm">Phase1_Prompt_Library</b><p className="mt-1 text-xs leading-5 text-slate-500">Archived transcription of the 20 disease-specific prompts; archive version is not claimed to be the original run-time version.</p></a>
+       <a href="https://docs.google.com/spreadsheets/d/1foIbQyVBORORsn8s1lMZ59WKBVyC4ZRq2ImhgeTkI6U/edit#gid=257202032" target="_blank" rel="noreferrer" className="rounded-xl border border-slate-200 p-4 hover:border-teal-500 dark:border-slate-700"><b className="text-sm">Local_Adaptation_Gaps</b><p className="mt-1 text-xs leading-5 text-slate-500">15 evidence-based gaps, actions, accountable roles and closure evidence.</p></a>
+       <a href="https://docs.google.com/spreadsheets/d/1foIbQyVBORORsn8s1lMZ59WKBVyC4ZRq2ImhgeTkI6U/edit#gid=1936876678" target="_blank" rel="noreferrer" className="rounded-xl border border-slate-200 p-4 hover:border-teal-500 dark:border-slate-700"><b className="text-sm">Source_Audit</b><p className="mt-1 text-xs leading-5 text-slate-500">30 evidence sources with what was checked, audit status, date/version and next action.</p></a>
+       <a href="https://docs.google.com/spreadsheets/d/1foIbQyVBORORsn8s1lMZ59WKBVyC4ZRq2ImhgeTkI6U/edit#gid=1086240741" target="_blank" rel="noreferrer" className="rounded-xl border border-slate-200 p-4 hover:border-teal-500 dark:border-slate-700"><b className="text-sm">Assessment_Metadata</b><p className="mt-1 text-xs leading-5 text-slate-500">Source of truth for assessment date, score aggregates, known metadata and unavailable historical artifacts.</p></a>
+       <a href="https://docs.google.com/spreadsheets/d/1foIbQyVBORORsn8s1lMZ59WKBVyC4ZRq2ImhgeTkI6U/edit#gid=1292264657" target="_blank" rel="noreferrer" className="rounded-xl border border-slate-200 p-4 hover:border-teal-500 dark:border-slate-700"><b className="text-sm">Clinical_Pathways</b><p className="mt-1 text-xs leading-5 text-slate-500">Separate neck-pain red-flag pathway and adult rotator-cuff evidence pathway added.</p></a>
+      </div>
+     </Panel>
+     <Panel title="Evidence and local adaptation findings">
+      <ul className="list-disc space-y-2 pl-5 text-sm leading-6 text-slate-600 dark:text-slate-300">
+       <li>Neck pain is separated from lumbar NG59. DHA 2024 red-flag detail is extracted, but it is telehealth guidance from Dubai—not Egyptian in-person policy.</li>
+       <li>AAOS 2025 full rotator-cuff CPG has been opened and key recommendations reviewed. No universal surgery threshold is encoded; local shoulder-surgeon approval remains required.</li>
+       <li>Egyptian GAHAR governance standards, EDA Essential Medicine List 2025 and EDA formulary catalogue are recorded. They do not establish the stock, referral destinations, imaging access or formulary of a particular clinic.</li>
+       <li>AAOS CTS 2024 does not state the numeric CTS-6 cutoffs previously attributed to it. The register now warns against quoting those thresholds or PPV as AAOS recommendations without a separate validated source.</li>
+       <li>Source_Audit distinguishes full-text review, selected recommendation review, metadata-only checks and sources not reverified.</li>
+      </ul>
+     </Panel>
+     <Panel title="Non-negotiable deployment blockers">
+      <ul className="list-disc space-y-2 pl-5 text-sm leading-6 text-slate-600 dark:text-slate-300">
+       <li>Facility-specific emergency/specialist referral directory, transfer agreements and 24/7 escalation contacts.</li>
+       <li>Approved local imaging, laboratory/aspiration, physiotherapy and orthopaedic medication/antimicrobial formularies.</li>
+       <li>Independent orthopaedic review and signed approval of every adopted pathway.</li>
+       <li>Egyptian privacy/legal review, DPO assessment, data-flow mapping, required PDPC licences/permits and independent security testing before identifiable patient data.</li>
+       <li>Ethics-approved prospective validation before any diagnostic-accuracy, safety or clinical-effectiveness claims.</li>
+      </ul>
+      <p className="mt-3 text-xs leading-5 text-amber-800 dark:text-amber-200">The prototype remains synthetic-only and draft-support only. This dashboard is not a clinical deployment approval.</p>
+     </Panel>
+    </div>}
+    {!loading&&!error&&currentView==="reports"&&<div className="grid min-w-0 gap-5 xl:grid-cols-[280px_minmax(0,1fr)]">
+     <Panel title="Report library" sub={`${reports.length} generated records`}>{ordered.length===0?<p className="text-sm leading-6 text-slate-500">No reports yet. Submit a doctor assessment to generate the first draft.</p>:<div className="space-y-2">{ordered.map(r=><button key={r.Report_ID} data-sk-anchor={`report-${r.Report_ID}`} onClick={()=>openReport(r.Report_ID)} className={`w-full min-w-0 rounded-xl border p-4 text-left transition ${selected?.Report_ID===r.Report_ID?"border-teal-500 bg-teal-50 dark:bg-teal-950/30":"border-slate-200 hover:border-teal-300 hover:bg-slate-50 dark:border-slate-700 dark:hover:bg-slate-700/40"}`}><div className="flex items-center justify-between gap-2"><b className="text-sm text-slate-900 dark:text-white">{clean(r.Case_ID)}</b><span className={`rounded-full border px-2 py-1 text-[9px] font-bold ${tone(clean(r.Red_Flag_Status,r.Review_Status))}`}>{clean(r.Review_Status,"Pending").toLowerCase().includes("demo reviewed")?"Demo reviewed":clean(r.Review_Status,"Pending").toLowerCase().includes("signed")?"Reviewed":"Draft"}</span></div><div className="mt-2 break-words text-[11px] leading-5 text-slate-500 dark:text-slate-400">{clean(r.Generated_At,"Date unavailable")}</div></button>)}</div>}</Panel>
+     {selected?<div key={selected.Report_ID} data-sk-anchor={`doctor-report-${selected.Report_ID}`} className="min-w-0 space-y-5">
+      <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm dark:border-slate-700 dark:bg-slate-800">
+       <div className="flex flex-wrap items-start justify-between gap-4"><div className="min-w-0"><div className="text-[10px] font-bold uppercase tracking-[.17em] text-teal-700 dark:text-teal-300">CLINICAL DOCUMENTATION</div><h3 className="mt-2 break-words text-xl font-bold tracking-tight text-slate-900 dark:text-white">{clean(selected.Case_ID)}</h3><p className="mt-1 break-words text-xs leading-5 text-slate-500 dark:text-slate-400">Report {clean(selected.Report_ID)} · Generated {clean(selected.Generated_At)}</p></div><span className={`rounded-full border px-3 py-2 text-[10px] font-bold ${tone(clean(selected.Review_Status))}`}>{clean(selected.Review_Status,"Pending doctor review")}</span></div>
+       <div className={`mt-5 rounded-xl border p-4 ${tone(clean(selected.Red_Flag_Status))}`}><div className="text-[10px] font-bold uppercase tracking-wider">Safety status</div><p className="mt-2 break-words text-sm font-semibold leading-6">{excerpt(selected.Red_Flag_Status,320)}</p>{String(selected.Red_Flag_Status??"").length>320&&<details className="mt-2"><summary className="cursor-pointer text-xs font-semibold">Read full safety explanation</summary><p className="mt-2 whitespace-pre-wrap break-words text-sm leading-6">{readable(selected.Red_Flag_Status)}</p></details>}</div>
+       <div className="mt-5"><div className="mb-2 text-[10px] font-bold uppercase tracking-wider text-slate-400">Case summary</div><p className="break-words text-sm leading-7 text-slate-700 dark:text-slate-200">{excerpt(selected.Patient_Summary,360)}</p>{String(selected.Patient_Summary??"").length>360&&<details className="mt-2"><summary className="cursor-pointer text-xs font-semibold text-teal-700 dark:text-teal-300">Expand full summary</summary><p className="mt-3 whitespace-pre-wrap break-words text-sm leading-7 text-slate-700 dark:text-slate-200">{readable(selected.Patient_Summary)}</p></details>}</div>
+      </section>
+      <div className="grid min-w-0 gap-4 md:grid-cols-2"><Note title="S · Subjective" body={selected.Subjective_S}/><Note title="O · Objective" body={selected.Objective_O}/><Note title="A · Assessment" body={selected.Assessment_A}/><Note title="P · Plan" body={selected.Plan_P}/></div>
+      <div className="grid min-w-0 gap-4 md:grid-cols-2"><Note title="Missing information & data quality" body={selected.Missing_Information} limit={170}/><Note title="Evidence & clinical guardrails" body={selected.Evidence_Notes} limit={190}/></div>
+      <Panel title="Patient versions" sub="Synthetic demonstration only · patient release permanently held">
+       <div className="grid min-w-0 gap-4 md:grid-cols-2">
+        <section className="min-w-0 rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-700 dark:bg-slate-800"><div className="mb-3 flex flex-wrap items-center justify-between gap-2"><h4 className="text-sm font-semibold text-slate-900 dark:text-white">English patient version</h4><span className={String(selected.Review_Status??"").toLowerCase().includes("demo reviewed")?"rounded-full border border-emerald-200 bg-emerald-50 px-2 py-1 text-[9px] font-bold text-emerald-800":"rounded-full border border-amber-200 bg-amber-50 px-2 py-1 text-[9px] font-bold text-amber-800"}>{String(selected.Review_Status??"").toLowerCase().includes("demo reviewed")?"Demo reviewed":"HOLD"}</span></div><p className="whitespace-pre-wrap break-words text-sm leading-7 text-slate-700 dark:text-slate-200">{clean(selected.Patient_Version_EN,"English patient draft not generated.")}</p></section>
+        <section dir="rtl" className="min-w-0 rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-700 dark:bg-slate-800"><div className="mb-3 flex flex-wrap items-center justify-between gap-2"><h4 className="text-sm font-semibold text-slate-900 dark:text-white">النسخة العربية للمريض</h4><span className={String(selected.Review_Status??"").toLowerCase().includes("demo reviewed")?"rounded-full border border-emerald-200 bg-emerald-50 px-2 py-1 text-[9px] font-bold text-emerald-800":"rounded-full border border-amber-200 bg-amber-50 px-2 py-1 text-[9px] font-bold text-amber-800"}>{String(selected.Review_Status??"").toLowerCase().includes("demo reviewed")?"مراجعة تجريبية":"موقوفة — عرض تجريبي فقط"}</span></div><p className="whitespace-pre-wrap break-words text-right text-sm leading-8 text-slate-700 dark:text-slate-200">{clean(selected.Patient_Version_AR,"لم يتم إنشاء النسخة العربية.")}</p></section>
+       </div>
+       <div className="mt-4 rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs leading-6 text-slate-600 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300"><b>AI consistency check:</b> {clean(selected.Patient_Version_QA,"No AI consistency check recorded. Doctor must review both language versions independently.")}<br/>Release status: HOLD — SYNTHETIC DEMONSTRATION ONLY; NO PATIENT RELEASE</div>
+      </Panel>
+      <Panel title="Demo clinician review" sub="Synthetic academic simulation only">
+       <p className="mb-4 max-w-3xl text-sm leading-6 text-slate-600 dark:text-slate-300">Review the SOAP draft, safety status, missing information, evidence notes, and both patient-language versions. Compare them with the synthetic source case in the Cases and Doctor_Responses worksheets. This records an academic demo review only; it is not a real-patient clinical signature or permission to release a report.</p>
+       {selected.Doctor_Reviewer&&<div className="mb-4 rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-sm leading-6 text-emerald-800 dark:border-emerald-900 dark:bg-emerald-950/30 dark:text-emerald-200">Demo review recorded by <b>{selected.Doctor_Reviewer}</b> · {clean(selected.Doctor_Signoff_Date)} · synthetic case only</div>}
+       {demoEligible?<div className="max-w-xl"><label className="mb-2 block text-xs font-semibold text-slate-700 dark:text-slate-200">Demo reviewer name</label><input value={reviewer} onChange={e=>setReviewer(e.target.value)} placeholder="Enter your name for the academic demonstration" className="w-full rounded-xl border border-slate-300 bg-white px-4 py-3 text-sm outline-none focus:border-teal-600 dark:border-slate-600 dark:bg-slate-900"/><label className="mt-4 flex items-start gap-3 text-xs leading-6 text-slate-600 dark:text-slate-300"><input type="checkbox" checked={attested} onChange={e=>setAttested(e.target.checked)} className="mt-1"/> I confirm that I reviewed this synthetic demonstration report for academic evaluation. This is not a real-patient approval or release authorization.</label><button onClick={signoff} disabled={saving||!reviewer.trim()||!attested||String(selected.Review_Status??"").toLowerCase().includes("reviewed")||String(selected.Review_Status??"").toLowerCase().includes("signed")} className="mt-4 rounded-xl bg-slate-900 px-5 py-3 text-xs font-bold text-white transition hover:bg-teal-800 disabled:cursor-not-allowed disabled:opacity-40 dark:bg-teal-800">{saving?"Saving demo review…":"Record demo review"}</button>{message&&<p role="status" className="mt-3 text-xs leading-5 text-slate-600 dark:text-slate-300">{message}</p>}</div>:<div className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm leading-6 text-amber-900 dark:border-amber-900 dark:bg-amber-950/30 dark:text-amber-200">Demo review recording is restricted to synthetic cases ORTHO-003 and ORTHO-004. Other reports cannot be signed from this prototype.</div>}
+      </Panel>
+      <p className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-xs leading-6 text-slate-500 dark:border-slate-700 dark:bg-slate-900">{readable(selected.AI_Disclaimer,"AI documentation support only. Not a diagnosis or treatment order. Doctor verification and sign-off required.")}</p>
+     </div>:<Panel title="No report selected" sub="Doctor output"><p className="text-sm leading-6 text-slate-500">Choose a report from the library to review it.</p></Panel>}
+    </div>}
+    {currentView==="traceability"&&<div className="space-y-5"><Panel title="Recorded assessment results" sub="20 user-reviewed prompt dry-runs · synthetic scenarios"><div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4"><div className="rounded-xl border p-4"><div className="text-xs text-slate-500">Structured intake</div><div className="mt-1 text-2xl font-semibold">25/25</div><div className="text-xs text-slate-500">5 prompts · all 5/5</div></div><div className="rounded-xl border p-4"><div className="text-xs text-slate-500">Differential diagnosis</div><div className="mt-1 text-2xl font-semibold">25/25</div><div className="text-xs text-slate-500">5 prompts · all 5/5</div></div><div className="rounded-xl border p-4"><div className="text-xs text-slate-500">Guideline-based work-up</div><div className="mt-1 text-2xl font-semibold">21/25</div><div className="text-xs text-slate-500">Four 4/5; one 5/5</div></div><div className="rounded-xl border p-4"><div className="text-xs text-slate-500">Patient education</div><div className="mt-1 text-2xl font-semibold">25/25</div><div className="text-xs text-slate-500">5 prompts · all 5/5</div></div></div><div className="mt-4 rounded-xl border border-slate-200 bg-slate-50 p-4 text-sm dark:border-slate-700 dark:bg-slate-900"><b>Overall score: 96/100</b><p className="mt-2 text-xs leading-6 text-slate-600 dark:text-slate-300">Recorded in the user-reviewed validation addendum dated 18 December 2026. These are synthetic prompt dry-run outcomes, not independent clinical validation or diagnostic-accuracy evidence.</p><p className="mt-2 text-xs leading-6 text-amber-800 dark:text-amber-200">The source report does not preserve which four individual work-up prompts received 4/5. The detailed register therefore records each work-up prompt as 4–5/5 with the exact aggregate 21/25, without guessing the disease-level allocation.</p></div></Panel><Panel title="20-prompt evidence register" sub="Linked source register"><p className="text-sm leading-6 text-slate-600 dark:text-slate-300">Each prompt has a stable ID, disease group, category, objective, recorded result, assessment date, reviewer/model metadata limits, raw-output trace status, and Evidence Register IDs.</p><a className="mt-3 inline-block text-sm font-semibold text-teal-700 underline dark:text-teal-300" href="https://docs.google.com/spreadsheets/d/1foIbQyVBORORsn8s1lMZ59WKBVyC4ZRq2ImhgeTkI6U/edit#gid=477980240" target="_blank" rel="noreferrer">Open Phase1_Traceability in Google Sheets</a></Panel><Panel title="Remaining evidence and deployment gaps"><ul className="list-disc space-y-2 pl-5 text-sm leading-6 text-slate-600 dark:text-slate-300"><li>Individual work-up score attribution, exact model/version, prompt-level transcript IDs, and criterion-level reason for each 4/5 were not retained in the source assessment.</li><li>Egyptian institutional referral pathways, investigation availability, and formulary remain unverified because no local institutional protocol was supplied.</li><li>Neck-pain regional comparator added (DHA 2024; E22); AAOS adult rotator-cuff CPG 2025 (E23) and HAS surgery guidance 2026 (E24) added. Full recommendation-level reconciliation and local review remain open.</li><li>Independent orthopaedic review, formal privacy/legal/institutional approval, and prospective validation remain outstanding before any real-patient use.</li></ul></Panel></div>}
+    <footer className="flex flex-wrap justify-between gap-3 border-t border-slate-200 pt-5 text-[10px] text-slate-400 dark:border-slate-700"><span>ORTHOCLINIC AI · ACADEMIC PROTOTYPE</span><span>Doctor verification required · No autonomous diagnosis or prescribing</span></footer>
+   </main>
+  </div>;
+ }
+});
+
+Views
+
+No views recorded yet
+
+When someone else opens this, they'll show up here. Your own views aren't counted.

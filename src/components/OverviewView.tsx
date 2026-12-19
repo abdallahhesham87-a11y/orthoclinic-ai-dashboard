@@ -1,0 +1,892 @@
+import { useMemo, useState } from 'react';
+import {
+  Area,
+  AreaChart,
+  Bar,
+  BarChart,
+  CartesianGrid,
+  Cell,
+  Pie,
+  PieChart,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from 'recharts';
+import { DOCTOR_FORM_URL, PATIENT_FORM_URL } from '../data/registers';
+import { postConsult, type SheetRow } from '../lib/api';
+import { clean, excerpt, tone } from '../utils/formatters';
+import { Bars, Panel } from './ClinicUI';
+
+interface OverviewViewProps {
+  patients: SheetRow[];
+  casesTab: string;
+  doctorsCount: number;
+  reports: SheetRow[];
+  syncedAt: string;
+  onOpenReport: (reportId: string) => void;
+}
+
+const BLUE = '#4285F4';
+const ORANGE = '#F59E0B';
+const OTHER_GRAY = '#CBD5E1';
+const PAGE_SIZE = 9;
+
+function isRedFlagRow(r: SheetRow): boolean {
+  const status = String(r['Red Flag Status'] ?? r.Red_Flag_Status ?? '').toLowerCase();
+  const details = String(r['Red Flag Details'] ?? r.Red_Flags ?? '').toLowerCase();
+  if (status.includes('yes') || status.includes('flag') || status.includes('urgent') || status.includes('true')) {
+    return true;
+  }
+  if (status.includes('no') || status.includes('clear') || status.includes('none')) {
+    return false;
+  }
+  return /urgent|red flag|cauda equina|compartment|absent distal pulse|open fracture|necrotising|rupture|weight loss/i.test(
+    details
+  );
+}
+
+function formatMonthLabel(rawDate: string): string | null {
+  const parsed = new Date(rawDate);
+  if (Number.isNaN(parsed.getTime())) return null;
+  return new Intl.DateTimeFormat('en-US', { month: 'short', year: 'numeric' }).format(parsed);
+}
+
+export function OverviewView({
+  patients,
+  casesTab,
+  doctorsCount,
+  reports,
+  syncedAt,
+  onOpenReport,
+}: OverviewViewProps) {
+  const [diagnosisFilter, setDiagnosisFilter] = useState('All');
+  const [sexFilter, setSexFilter] = useState('All');
+  const [redFlagFilter, setRedFlagFilter] = useState<'All' | 'Red Flag' | 'Non-Red Flag'>('All');
+  const [severityFilter, setSeverityFilter] = useState('All');
+  const [tableSearch, setTableSearch] = useState('');
+  const [page, setPage] = useState(0);
+
+  const [consultQuestion, setConsultQuestion] = useState('');
+  const [consultAnswer, setConsultAnswer] = useState('');
+  const [consultLimitations, setConsultLimitations] = useState('');
+  const [consultLoading, setConsultLoading] = useState(false);
+  const [consultError, setConsultError] = useState('');
+
+  const diagnosisOptions = useMemo(
+    () => [
+      'All',
+      ...Array.from(new Set(patients.map((p) => clean(p.Diagnosis, 'Unspecified')))).sort(),
+    ],
+    [patients]
+  );
+
+  const sexOptions = useMemo(
+    () => ['All', ...Array.from(new Set(patients.map((p) => clean(p.Sex, 'Not specified')))).sort()],
+    [patients]
+  );
+
+  const severityOptions = useMemo(() => {
+    const vals = Array.from(
+      new Set(patients.map((p) => String(p.Severity ?? '').trim()).filter(Boolean))
+    ).sort();
+    return ['All', ...vals];
+  }, [patients]);
+
+  const filteredPatients = useMemo(() => {
+    return patients.filter((p) => {
+      if (diagnosisFilter !== 'All' && clean(p.Diagnosis, 'Unspecified') !== diagnosisFilter) {
+        return false;
+      }
+      if (sexFilter !== 'All' && clean(p.Sex, 'Not specified') !== sexFilter) {
+        return false;
+      }
+      if (severityFilter !== 'All' && String(p.Severity ?? '').trim() !== severityFilter) {
+        return false;
+      }
+      const rf = isRedFlagRow(p);
+      if (redFlagFilter === 'Red Flag' && !rf) return false;
+      if (redFlagFilter === 'Non-Red Flag' && rf) return false;
+      return true;
+    });
+  }, [patients, diagnosisFilter, sexFilter, severityFilter, redFlagFilter]);
+
+  const redFlagPatients = useMemo(
+    () => filteredPatients.filter(isRedFlagRow),
+    [filteredPatients]
+  );
+
+  const searchedRedFlags = useMemo(() => {
+    const q = tableSearch.trim().toLowerCase();
+    if (!q) return redFlagPatients;
+    return redFlagPatients.filter(
+      (r) =>
+        String(r['Patient ID'] ?? r.Case_ID ?? '').toLowerCase().includes(q) ||
+        String(r.Diagnosis ?? '').toLowerCase().includes(q) ||
+        String(r['Red Flag Details'] ?? r.Red_Flags ?? '').toLowerCase().includes(q) ||
+        String(r['Recommended Action'] ?? '').toLowerCase().includes(q)
+    );
+  }, [redFlagPatients, tableSearch]);
+
+  const totalPages = Math.max(1, Math.ceil(searchedRedFlags.length / PAGE_SIZE));
+  const safePage = Math.min(page, totalPages - 1);
+  const pageStart = safePage * PAGE_SIZE;
+  const pageRows = searchedRedFlags.slice(pageStart, pageStart + PAGE_SIZE);
+
+  // Horizontal bar chart: Record Count by Diagnosis
+  const diagnosisData = useMemo(() => {
+    const map = new Map<string, number>();
+    filteredPatients.forEach((p) => {
+      const k = clean(p.Diagnosis, 'Unspecified');
+      map.set(k, (map.get(k) || 0) + 1);
+    });
+    return Array.from(map.entries())
+      .map(([name, count]) => ({ name, count }))
+      .sort((a, b) => b.count - a.count);
+  }, [filteredPatients]);
+
+  // Smooth area line chart: Record Count by Visit Date (month)
+  const monthlyData = useMemo(() => {
+    const map = new Map<string, { sortKey: string; label: string; count: number }>();
+    filteredPatients.forEach((p) => {
+      const raw = p['Visit Date'] || p.Encounter_Date || p.Visit_Date || '';
+      const parsed = new Date(raw);
+      if (Number.isNaN(parsed.getTime())) return;
+      const sortKey = `${parsed.getFullYear()}-${String(parsed.getMonth() + 1).padStart(2, '0')}`;
+      const label = formatMonthLabel(raw) || sortKey;
+      const existing = map.get(sortKey);
+      if (existing) existing.count += 1;
+      else map.set(sortKey, { sortKey, label, count: 1 });
+    });
+    return Array.from(map.values()).sort((a, b) => a.sortKey.localeCompare(b.sortKey));
+  }, [filteredPatients]);
+
+  // Pie chart: Sex distribution (exact Looker Studio blue/orange style)
+  const sexData = useMemo(() => {
+    const map = new Map<string, number>();
+    filteredPatients.forEach((p) => {
+      const k = clean(p.Sex, 'Not specified');
+      map.set(k, (map.get(k) || 0) + 1);
+    });
+    const order = (s: string) =>
+      s.toLowerCase() === 'female' ? 0 : s.toLowerCase() === 'male' ? 1 : 2;
+    return Array.from(map.entries())
+      .map(([name, value]) => ({ name, value }))
+      .sort((a, b) => order(a.name) - order(b.name) || b.value - a.value);
+  }, [filteredPatients]);
+
+  // Age horizontal bar chart: top 11 individual ages + "Others" gray bar
+  const ageBarData = useMemo(() => {
+    const map = new Map<string, number>();
+    filteredPatients.forEach((p) => {
+      const raw = String(p.Age ?? '').trim();
+      if (!raw) return;
+      map.set(raw, (map.get(raw) || 0) + 1);
+    });
+    const sorted = Array.from(map.entries())
+      .map(([age, count]) => ({ age, count, isOther: false }))
+      .sort((a, b) => b.count - a.count || Number(a.age) - Number(b.age));
+
+    const maxIndividual = 11;
+    if (sorted.length <= maxIndividual) return sorted;
+    const top = sorted.slice(0, maxIndividual);
+    const othersCount = sorted.slice(maxIndividual).reduce((sum, x) => sum + x.count, 0);
+    return [...top, { age: 'Others', count: othersCount, isOther: true }];
+  }, [filteredPatients]);
+
+  const regionCounts = useMemo<[string, number][]>(() => {
+    const map = new Map<string, number>();
+    filteredPatients.forEach((p) => {
+      const k = clean(p.Anatomical_Region, 'Other');
+      map.set(k, (map.get(k) || 0) + 1);
+    });
+    return Array.from(map.entries()).sort((a, b) => b[1] - a[1]);
+  }, [filteredPatients]);
+
+  const flaggedReports = reports.filter((r) =>
+    String(r.Red_Flag_Status ?? '').toLowerCase().includes('flagged')
+  );
+  const uncertainReports = reports.filter((r) =>
+    String(r.Red_Flag_Status ?? '').toLowerCase().includes('indeterminate')
+  );
+  const pendingReports = reports.filter(
+    (r) =>
+      !String(r.Review_Status ?? '').toLowerCase().includes('signed') &&
+      !String(r.Review_Status ?? '').toLowerCase().includes('reviewed')
+  );
+
+  const hasFilters =
+    diagnosisFilter !== 'All' ||
+    sexFilter !== 'All' ||
+    redFlagFilter !== 'All' ||
+    severityFilter !== 'All';
+
+  const resetFilters = () => {
+    setDiagnosisFilter('All');
+    setSexFilter('All');
+    setRedFlagFilter('All');
+    setSeverityFilter('All');
+    setTableSearch('');
+    setPage(0);
+  };
+
+  async function askConsult() {
+    if (!consultQuestion.trim() || consultLoading) return;
+    setConsultLoading(true);
+    setConsultError('');
+    setConsultAnswer('');
+    setConsultLimitations('');
+    try {
+      const result = await postConsult(consultQuestion.trim());
+      setConsultAnswer(result.answer);
+      setConsultLimitations(result.limitations);
+    } catch (err) {
+      setConsultError(
+        err instanceof Error ? err.message : 'Could not complete AI data consultation.'
+      );
+    } finally {
+      setConsultLoading(false);
+    }
+  }
+
+  return (
+    <div className="space-y-6">
+      {/* Looker Studio-style Filter Toolbar */}
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white px-4 py-3 shadow-xs dark:border-slate-700 dark:bg-slate-800">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="mr-1 text-[11px] font-bold uppercase tracking-wider text-blue-600 dark:text-blue-400">
+            Filters
+          </span>
+          <select
+            aria-label="Filter by diagnosis"
+            value={diagnosisFilter}
+            onChange={(e) => {
+              setDiagnosisFilter(e.target.value);
+              setPage(0);
+            }}
+            className="rounded-lg border border-slate-300 bg-slate-50 px-2.5 py-1.5 text-xs text-slate-700 outline-none focus:border-blue-500 dark:border-slate-600 dark:bg-slate-900 dark:text-slate-200"
+          >
+            {diagnosisOptions.map((opt) => (
+              <option key={opt} value={opt}>
+                {opt === 'All' ? 'All Diagnoses' : opt}
+              </option>
+            ))}
+          </select>
+
+          <select
+            aria-label="Filter by sex"
+            value={sexFilter}
+            onChange={(e) => {
+              setSexFilter(e.target.value);
+              setPage(0);
+            }}
+            className="rounded-lg border border-slate-300 bg-slate-50 px-2.5 py-1.5 text-xs text-slate-700 outline-none focus:border-blue-500 dark:border-slate-600 dark:bg-slate-900 dark:text-slate-200"
+          >
+            {sexOptions.map((opt) => (
+              <option key={opt} value={opt}>
+                {opt === 'All' ? 'All Sexes' : opt}
+              </option>
+            ))}
+          </select>
+
+          <select
+            aria-label="Filter by red flag status"
+            value={redFlagFilter}
+            onChange={(e) => {
+              setRedFlagFilter(e.target.value as 'All' | 'Red Flag' | 'Non-Red Flag');
+              setPage(0);
+            }}
+            className="rounded-lg border border-slate-300 bg-slate-50 px-2.5 py-1.5 text-xs text-slate-700 outline-none focus:border-blue-500 dark:border-slate-600 dark:bg-slate-900 dark:text-slate-200"
+          >
+            <option value="All">All Cases</option>
+            <option value="Red Flag">Red Flag Only</option>
+            <option value="Non-Red Flag">Non-Red Flag</option>
+          </select>
+
+          {severityOptions.length > 1 && (
+            <select
+              aria-label="Filter by severity"
+              value={severityFilter}
+              onChange={(e) => {
+                setSeverityFilter(e.target.value);
+                setPage(0);
+              }}
+              className="rounded-lg border border-slate-300 bg-slate-50 px-2.5 py-1.5 text-xs text-slate-700 outline-none focus:border-blue-500 dark:border-slate-600 dark:bg-slate-900 dark:text-slate-200"
+            >
+              {severityOptions.map((opt) => (
+                <option key={opt} value={opt}>
+                  {opt === 'All' ? 'All Severities' : opt}
+                </option>
+              ))}
+            </select>
+          )}
+
+          {hasFilters && (
+            <button
+              type="button"
+              onClick={resetFilters}
+              className="rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs font-semibold text-slate-600 transition hover:bg-slate-100 dark:border-slate-600 dark:text-slate-300 dark:hover:bg-slate-700"
+            >
+              Reset
+            </button>
+          )}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <a
+            href={PATIENT_FORM_URL}
+            target="_blank"
+            rel="noreferrer"
+            className="rounded-lg border border-blue-200 bg-blue-50 px-3 py-1.5 text-xs font-semibold text-blue-700 transition hover:bg-blue-100 dark:border-blue-900 dark:bg-blue-950/40 dark:text-blue-300"
+          >
+            Patient Form ↗
+          </a>
+          <a
+            href={DOCTOR_FORM_URL}
+            target="_blank"
+            rel="noreferrer"
+            className="rounded-lg border border-teal-200 bg-teal-50 px-3 py-1.5 text-xs font-semibold text-teal-800 transition hover:bg-teal-100 dark:border-teal-900 dark:bg-teal-950/40 dark:text-teal-300"
+          >
+            Doctor Form ↗ ({doctorsCount})
+          </a>
+        </div>
+      </div>
+
+      {/* Main Looker Studio-style Analytics Report Canvas */}
+      <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm dark:border-slate-700 dark:bg-slate-900">
+        {patients.length === 0 ? (
+          <div className="p-10 text-center">
+            <h3 className="text-base font-semibold text-slate-900 dark:text-white">
+              No patient rows loaded from {casesTab}
+            </h3>
+            <p className="mt-2 text-sm text-slate-500 dark:text-slate-400">
+              Confirm the service account has access to the patient database spreadsheet and click
+              Refresh data.
+            </p>
+          </div>
+        ) : (
+          <div className="divide-y divide-slate-100 dark:divide-slate-800">
+            {/* Row 1: Scorecards + Diagnosis Bar Chart (Left) | Monthly Visit Date Area Chart (Right) */}
+            <div className="grid gap-6 p-5 lg:grid-cols-12">
+              <div className="space-y-5 lg:col-span-5">
+                {/* Scorecards directly matching the screenshot */}
+                <div className="grid grid-cols-2 gap-3">
+                  <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs dark:border-slate-700 dark:bg-slate-800/80">
+                    <div className="text-xs font-medium text-blue-600 dark:text-blue-400">
+                      Record Count
+                    </div>
+                    <div className="mt-1 text-4xl font-semibold tracking-tight text-blue-600 tabular-nums dark:text-blue-400">
+                      {filteredPatients.length}
+                    </div>
+                    <div className="mt-1 text-xs font-medium text-blue-700 dark:text-blue-300">
+                      Total Patients
+                    </div>
+                  </div>
+                  <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs dark:border-slate-700 dark:bg-slate-800/80">
+                    <div className="text-xs font-medium text-red-600 dark:text-red-400">
+                      Record Count
+                    </div>
+                    <div className="mt-1 text-4xl font-semibold tracking-tight text-red-600 tabular-nums dark:text-red-400">
+                      {redFlagPatients.length}
+                    </div>
+                    <div className="mt-1 text-xs font-medium text-red-700 dark:text-red-300">
+                      Red Flag Cases
+                    </div>
+                  </div>
+                </div>
+
+                {/* Horizontal Bar Chart: Diagnosis */}
+                <div>
+                  <div className="mb-2 flex items-center justify-center gap-1.5 text-[11px] font-medium text-slate-600 dark:text-slate-300">
+                    <span className="inline-block h-2.5 w-3.5 rounded-[2px] bg-[#4285F4]" />
+                    Record Count by Diagnosis
+                  </div>
+                  <div className="h-56 w-full">
+                    <ResponsiveContainer width="100%" height="100%">
+                      <BarChart
+                        data={diagnosisData.slice(0, 8)}
+                        layout="vertical"
+                        margin={{ top: 4, right: 18, left: 4, bottom: 4 }}
+                      >
+                        <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" horizontal={false} />
+                        <XAxis
+                          type="number"
+                          allowDecimals={false}
+                          tick={{ fontSize: 10, fill: '#64748b' }}
+                          axisLine={{ stroke: '#cbd5e1' }}
+                          tickLine={false}
+                        />
+                        <YAxis
+                          type="category"
+                          dataKey="name"
+                          width={165}
+                          tick={{ fontSize: 10.5, fill: '#475569' }}
+                          axisLine={false}
+                          tickLine={false}
+                          tickFormatter={(val: string) =>
+                            val.length > 30 ? `${val.slice(0, 29)}…` : val
+                          }
+                        />
+                        <Tooltip
+                          formatter={(value: unknown) => [String(value), 'Record Count']}
+                          contentStyle={{
+                            borderRadius: '0.5rem',
+                            border: '1px solid #cbd5e1',
+                            fontSize: '12px',
+                          }}
+                        />
+                        <Bar
+                          dataKey="count"
+                          fill={BLUE}
+                          radius={[0, 3, 3, 0]}
+                          barSize={18}
+                        />
+                      </BarChart>
+                    </ResponsiveContainer>
+                  </div>
+                </div>
+              </div>
+
+              {/* Monthly Trend Area Chart */}
+              <div className="flex flex-col lg:col-span-7">
+                <div className="mb-2 flex items-center gap-2 text-xs font-medium text-slate-600 dark:text-slate-300">
+                  <span className="inline-block h-0.5 w-4 bg-[#4285F4]" />
+                  Record Count by Visit Date
+                </div>
+                <div className="min-h-[280px] flex-1">
+                  {monthlyData.length === 0 ? (
+                    <div className="flex h-full items-center justify-center text-xs text-slate-400">
+                      No parseable Visit Date values found in filtered rows.
+                    </div>
+                  ) : (
+                    <ResponsiveContainer width="100%" height="100%">
+                      <AreaChart
+                        data={monthlyData}
+                        margin={{ top: 10, right: 16, left: -20, bottom: 8 }}
+                      >
+                        <defs>
+                          <linearGradient id="visitAreaFill" x1="0" y1="0" x2="0" y2="1">
+                            <stop offset="5%" stopColor={BLUE} stopOpacity={0.22} />
+                            <stop offset="95%" stopColor={BLUE} stopOpacity={0.03} />
+                          </linearGradient>
+                        </defs>
+                        <CartesianGrid stroke="#e2e8f0" strokeDasharray="0" vertical={false} />
+                        <XAxis
+                          dataKey="label"
+                          tick={{ fontSize: 10.5, fill: '#64748b' }}
+                          axisLine={{ stroke: '#cbd5e1' }}
+                          tickLine={false}
+                        />
+                        <YAxis
+                          allowDecimals={false}
+                          tick={{ fontSize: 10.5, fill: '#64748b' }}
+                          axisLine={false}
+                          tickLine={false}
+                        />
+                        <Tooltip
+                          formatter={(value: unknown) => [String(value), 'Record Count']}
+                          contentStyle={{
+                            borderRadius: '0.5rem',
+                            border: '1px solid #cbd5e1',
+                            fontSize: '12px',
+                          }}
+                        />
+                        <Area
+                          type="linear"
+                          dataKey="count"
+                          stroke={BLUE}
+                          strokeWidth={1.75}
+                          fill="url(#visitAreaFill)"
+                          activeDot={{ r: 5, fill: BLUE }}
+                        />
+                      </AreaChart>
+                    </ResponsiveContainer>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            {/* Row 2: Sex Pie Chart (Left) | Age Distribution Bar Chart (Right) */}
+            <div className="grid gap-6 p-5 lg:grid-cols-12">
+              <div className="flex items-center justify-center lg:col-span-5">
+                <div className="flex w-full flex-wrap items-center justify-center gap-4">
+                  <div className="h-64 w-64 shrink-0">
+                    <ResponsiveContainer width="100%" height="100%">
+                      <PieChart>
+                        <Pie
+                          data={sexData}
+                          dataKey="value"
+                          nameKey="name"
+                          cx="50%"
+                          cy="50%"
+                          outerRadius={108}
+                          startAngle={90}
+                          endAngle={-270}
+                          labelLine={false}
+                          label={({
+                            cx,
+                            cy,
+                            midAngle,
+                            innerRadius,
+                            outerRadius,
+                            percent,
+                          }: {
+                            cx?: number;
+                            cy?: number;
+                            midAngle?: number;
+                            innerRadius?: number;
+                            outerRadius?: number;
+                            percent?: number;
+                          }) => {
+                            if (
+                              cx === undefined ||
+                              cy === undefined ||
+                              midAngle === undefined ||
+                              innerRadius === undefined ||
+                              outerRadius === undefined ||
+                              percent === undefined ||
+                              percent < 0.05
+                            ) {
+                              return null;
+                            }
+                            const radius = innerRadius + (outerRadius - innerRadius) * 0.55;
+                            const rad = Math.PI / 180;
+                            const x = cx + radius * Math.cos(-midAngle * rad);
+                            const y = cy + radius * Math.sin(-midAngle * rad);
+                            return (
+                              <text
+                                x={x}
+                                y={y}
+                                fill="#0f172a"
+                                textAnchor="middle"
+                                dominantBaseline="central"
+                                fontSize={12}
+                                fontWeight={600}
+                              >
+                                {`${(percent * 100).toFixed(1)}%`}
+                              </text>
+                            );
+                          }}
+                        >
+                          {sexData.map((entry, idx) => {
+                            const lower = entry.name.toLowerCase();
+                            const fill =
+                              lower === 'female'
+                                ? BLUE
+                                : lower === 'male'
+                                  ? ORANGE
+                                  : idx % 2 === 0
+                                    ? '#14b8a6'
+                                    : '#64748b';
+                            return <Cell key={entry.name} fill={fill} />;
+                          })}
+                        </Pie>
+                        <Tooltip
+                          formatter={(value: unknown, name: unknown) => {
+                            const n = Number(value ?? 0);
+                            const pct = filteredPatients.length
+                              ? ((n / filteredPatients.length) * 100).toFixed(1)
+                              : '0.0';
+                            return [`${n} (${pct}%)`, String(name)];
+                          }}
+                          contentStyle={{
+                            borderRadius: '0.5rem',
+                            border: '1px solid #cbd5e1',
+                            fontSize: '12px',
+                          }}
+                        />
+                      </PieChart>
+                    </ResponsiveContainer>
+                  </div>
+
+                  <div className="space-y-2">
+                    {sexData.map((entry, idx) => {
+                      const lower = entry.name.toLowerCase();
+                      const dotClass =
+                        lower === 'female'
+                          ? 'bg-[#4285F4]'
+                          : lower === 'male'
+                            ? 'bg-[#F59E0B]'
+                            : idx % 2 === 0
+                              ? 'bg-teal-500'
+                              : 'bg-slate-500';
+                      return (
+                        <div key={entry.name} className="flex items-center gap-2 text-xs whitespace-nowrap">
+                          <span className={`h-2.5 w-2.5 shrink-0 rounded-full ${dotClass}`} />
+                          <span className="font-medium text-slate-700 dark:text-slate-200">
+                            {entry.name}
+                          </span>
+                          <span className="text-slate-400 tabular-nums">({entry.value})</span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
+
+              <div className="lg:col-span-7">
+                <div className="mb-2 flex items-center gap-1.5 text-[11px] font-medium text-slate-600 dark:text-slate-300">
+                  <span className="inline-block h-2.5 w-3.5 rounded-[2px] bg-[#4285F4]" />
+                  Record Count by Age
+                </div>
+                <div className="h-72 w-full">
+                  <ResponsiveContainer width="100%" height="100%">
+                    <BarChart
+                      data={ageBarData}
+                      layout="vertical"
+                      margin={{ top: 4, right: 18, left: 6, bottom: 4 }}
+                    >
+                      <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" horizontal={false} />
+                      <XAxis
+                        type="number"
+                        allowDecimals={false}
+                        tick={{ fontSize: 10, fill: '#64748b' }}
+                        axisLine={{ stroke: '#cbd5e1' }}
+                        tickLine={false}
+                      />
+                      <YAxis
+                        type="category"
+                        dataKey="age"
+                        width={46}
+                        tick={{ fontSize: 10.5, fill: '#475569' }}
+                        axisLine={false}
+                        tickLine={false}
+                      />
+                      <Tooltip
+                        formatter={(value: unknown) => [String(value), 'Record Count']}
+                        contentStyle={{
+                          borderRadius: '0.5rem',
+                          border: '1px solid #cbd5e1',
+                          fontSize: '12px',
+                        }}
+                      />
+                      <Bar dataKey="count" radius={[0, 2, 2, 0]} barSize={13}>
+                        {ageBarData.map((entry) => (
+                          <Cell
+                            key={entry.age}
+                            fill={entry.isOther ? OTHER_GRAY : BLUE}
+                          />
+                        ))}
+                      </Bar>
+                    </BarChart>
+                  </ResponsiveContainer>
+                </div>
+              </div>
+            </div>
+
+            {/* Row 3: Red Flag Cases Table (Exact columns from screenshot) */}
+            <div className="p-0">
+              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 bg-slate-50/70 px-5 py-3 dark:border-slate-800 dark:bg-slate-800/40">
+                <div className="text-xs font-semibold text-slate-700 dark:text-slate-200">
+                  Red Flag Cases ({searchedRedFlags.length})
+                </div>
+                <input
+                  value={tableSearch}
+                  onChange={(e) => {
+                    setTableSearch(e.target.value);
+                    setPage(0);
+                  }}
+                  placeholder="Search Patient ID, diagnosis, red flag, action…"
+                  className="w-72 max-w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs outline-none focus:border-blue-500 dark:border-slate-600 dark:bg-slate-900"
+                />
+              </div>
+
+              <div className="overflow-x-auto">
+                <table className="min-w-full text-left text-xs">
+                  <thead className="bg-[#e8eef7] text-slate-800 dark:bg-slate-800 dark:text-slate-200">
+                    <tr>
+                      <th className="w-10 px-4 py-2.5 font-semibold">#</th>
+                      <th className="whitespace-nowrap px-3 py-2.5 font-semibold">Patient ID</th>
+                      <th className="px-3 py-2.5 font-semibold">Diagnosis</th>
+                      <th className="px-3 py-2.5 font-semibold">Red Flag Details</th>
+                      <th className="px-3 py-2.5 font-semibold">Recommended Action</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                    {pageRows.length === 0 ? (
+                      <tr>
+                        <td
+                          colSpan={5}
+                          className="px-4 py-8 text-center text-xs text-slate-500 dark:text-slate-400"
+                        >
+                          No red-flag cases match the current filters.
+                        </td>
+                      </tr>
+                    ) : (
+                      pageRows.map((row, idx) => (
+                        <tr
+                          key={`${row['Patient ID']}-${row._row}`}
+                          className="hover:bg-slate-50/80 dark:hover:bg-slate-800/40"
+                        >
+                          <td className="px-4 py-2.5 text-slate-400 tabular-nums">
+                            {pageStart + idx + 1}.
+                          </td>
+                          <td className="whitespace-nowrap px-3 py-2.5 font-semibold text-slate-900 dark:text-white">
+                            {clean(row['Patient ID'] || row.Case_ID)}
+                          </td>
+                          <td className="px-3 py-2.5 text-slate-700 dark:text-slate-300">
+                            {clean(row.Diagnosis)}
+                          </td>
+                          <td className="px-3 py-2.5 text-slate-700 dark:text-slate-200">
+                            {clean(row['Red Flag Details'] || row.Red_Flags)}
+                          </td>
+                          <td className="px-3 py-2.5 text-slate-600 dark:text-slate-300">
+                            {clean(row['Recommended Action'], 'Clinician review required')}
+                          </td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 px-5 py-2.5 text-[11px] text-slate-500 dark:border-slate-800 dark:text-slate-400">
+                <span>
+                  Data Last Updated:{' '}
+                  {syncedAt && !Number.isNaN(new Date(syncedAt).getTime())
+                    ? new Date(syncedAt).toLocaleString()
+                    : syncedAt || '—'}
+                </span>
+                <div className="flex items-center gap-3 tabular-nums">
+                  <span>
+                    {searchedRedFlags.length === 0
+                      ? '0 - 0 / 0'
+                      : `${pageStart + 1} - ${Math.min(
+                          pageStart + PAGE_SIZE,
+                          searchedRedFlags.length
+                        )} / ${searchedRedFlags.length}`}
+                  </span>
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      disabled={safePage === 0}
+                      onClick={() => setPage((p) => Math.max(0, p - 1))}
+                      className="rounded border border-slate-200 px-2 py-0.5 disabled:opacity-30 dark:border-slate-700"
+                    >
+                      ‹
+                    </button>
+                    <button
+                      type="button"
+                      disabled={safePage >= totalPages - 1}
+                      onClick={() => setPage((p) => Math.min(totalPages - 1, p + 1))}
+                      className="rounded border border-slate-200 px-2 py-0.5 disabled:opacity-30 dark:border-slate-700"
+                    >
+                      ›
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+      </section>
+
+      {/* Secondary Clinical Panels preserved from OrthoClinic Command Center */}
+      <div className="grid gap-4 lg:grid-cols-3">
+        <Panel title="SOAP safety queue" sub={`${reports.length} live reports`}>
+          {reports.length === 0 ? (
+            <p className="text-xs leading-6 text-slate-500 dark:text-slate-400">
+              No SOAP reports found in the SOAP_Reports tab yet.
+            </p>
+          ) : (
+            <div className="space-y-2.5">
+              {[
+                ...flaggedReports,
+                ...uncertainReports,
+                ...pendingReports.filter(
+                  (r) => !flaggedReports.includes(r) && !uncertainReports.includes(r)
+                ),
+              ]
+                .slice(0, 4)
+                .map((r) => {
+                  const statusStr = clean(r.Red_Flag_Status, r.Review_Status).toLowerCase();
+                  const pillLabel = statusStr.includes('flagged')
+                    ? 'Urgent review'
+                    : statusStr.includes('indeterminate')
+                      ? 'Clarify'
+                      : 'Pending';
+                  return (
+                    <button
+                      key={r.Report_ID}
+                      type="button"
+                      onClick={() => onOpenReport(r.Report_ID)}
+                      className="flex w-full min-w-0 items-center justify-between gap-3 rounded-xl border border-slate-200 p-3 text-left transition hover:border-teal-400 hover:bg-slate-50 dark:border-slate-700 dark:hover:bg-slate-700/40"
+                    >
+                      <div className="min-w-0">
+                        <div className="text-xs font-semibold text-slate-900 dark:text-white">
+                          {clean(r.Case_ID)}
+                        </div>
+                        <p className="mt-0.5 break-words text-[11px] leading-4 text-slate-500 dark:text-slate-400">
+                          {excerpt(r.Patient_Summary, 80)}
+                        </p>
+                      </div>
+                      <span
+                        className={`shrink-0 rounded-full border px-2 py-1 text-[9px] font-bold ${tone(
+                          clean(r.Red_Flag_Status, r.Review_Status)
+                        )}`}
+                      >
+                        {pillLabel}
+                      </span>
+                    </button>
+                  );
+                })}
+            </div>
+          )}
+        </Panel>
+
+        <Panel title="Cases by anatomical region" sub="Derived from Main Complaint">
+          <Bars items={regionCounts} limit={5} />
+        </Panel>
+
+        <Panel title="AI data consultation" sub="Server-side Gemini · aggregate data only">
+          <p className="mb-2.5 text-xs leading-5 text-slate-500 dark:text-slate-400">
+            Ask about counts, diagnosis patterns, age groups, sex split, trends or red-flag totals.
+            Only aggregate counts are sent.
+          </p>
+          <textarea
+            value={consultQuestion}
+            onChange={(e) => setConsultQuestion(e.target.value)}
+            rows={2}
+            placeholder="Which diagnosis has the most cases and how many red flags?"
+            className="w-full resize-y rounded-xl border border-slate-300 bg-white p-2.5 text-xs leading-5 outline-none focus:border-teal-600 dark:border-slate-600 dark:bg-slate-900"
+          />
+          <button
+            type="button"
+            onClick={askConsult}
+            disabled={consultLoading || !consultQuestion.trim()}
+            className="mt-2.5 rounded-xl bg-slate-900 px-3.5 py-2 text-xs font-bold text-white transition hover:bg-teal-800 disabled:opacity-40 dark:bg-teal-800"
+          >
+            {consultLoading ? 'Generating…' : 'Ask AI about clinic data'}
+          </button>
+          {consultError && (
+            <p
+              role="alert"
+              className="mt-2.5 rounded-lg border border-rose-200 bg-rose-50 p-2.5 text-[11px] leading-5 text-rose-700 dark:border-rose-900 dark:bg-rose-950/30 dark:text-rose-300"
+            >
+              {consultError}
+            </p>
+          )}
+          {consultAnswer && (
+            <div className="mt-3 rounded-xl border border-teal-200 bg-teal-50 p-3 dark:border-teal-900 dark:bg-teal-950/30">
+              <div className="mb-1 text-[9px] font-bold uppercase tracking-wider text-teal-800 dark:text-teal-200">
+                AI-generated answer · verify before use
+              </div>
+              <p className="whitespace-pre-wrap break-words text-xs leading-5 text-slate-800 dark:text-slate-100">
+                {consultAnswer}
+              </p>
+              <p className="mt-2 border-t border-teal-200 pt-2 text-[10px] leading-4 text-slate-600 dark:border-teal-900 dark:text-slate-300">
+                {consultLimitations}
+              </p>
+            </div>
+          )}
+        </Panel>
+      </div>
+
+      <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs leading-6 text-amber-900 dark:border-amber-900 dark:bg-amber-950/30 dark:text-amber-200">
+        <b>Academic demonstration:</b> all {patients.length} live case-log entries loaded from
+        Google Sheets are synthetic. They are not real patients, prevalence estimates, clinical
+        outcomes or a basis for patient-care decisions.
+      </div>
+    </div>
+  );
+}
