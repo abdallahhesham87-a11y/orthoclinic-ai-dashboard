@@ -1,0 +1,809 @@
+import { useMemo, useState } from 'react';
+import {
+  AlertTriangle,
+  CalendarDays,
+  CalendarClock,
+  FileText,
+  Pill,
+  Plus,
+  QrCode,
+  Search,
+  Trash2,
+  UserCheck,
+} from 'lucide-react';
+import { useLanguage } from '../context/LanguageContext';
+import { useWorkspace } from '../context/WorkspaceContext';
+import type { SheetRow } from '../lib/api';
+import { clean } from '../utils/formatters';
+import { Panel } from './ClinicUI';
+import { QrCodeModal } from './QrCodeModal';
+
+interface PatientsViewProps {
+  patients: SheetRow[];
+  doctors: SheetRow[];
+  reports: SheetRow[];
+  casesWarning?: string;
+  initialPatientId?: string;
+  onOpenReport: (reportId: string) => void;
+  onGoToScheduling: () => void;
+  onGoToFollowups: () => void;
+}
+
+interface UnifiedPatient {
+  id: string;
+  source: 'Cases DB' | 'Doctor Form' | 'SOAP Report';
+  diagnosis: string;
+  region: string;
+  age: string;
+  sex: string;
+  visitDate: string;
+  redFlag: boolean;
+  redFlagDetails: string;
+  complaint: string;
+  action: string;
+  linkedReports: SheetRow[];
+  linkedDoctorRows: SheetRow[];
+}
+
+function isRedFlagRow(r: SheetRow): boolean {
+  const status = String(r['Red Flag Status'] ?? r.Red_Flag_Status ?? '').toLowerCase();
+  if (status.includes('yes') || status.includes('flag') || status.includes('urgent') || status.includes('true')) {
+    return true;
+  }
+  if (status.includes('no') || status.includes('clear') || status.includes('none')) {
+    return false;
+  }
+  return /urgent|red flag|cauda equina|compartment|absent distal pulse|open fracture|necrotising|rupture|weight loss/i.test(
+    String(r['Red Flag Details'] ?? r.Red_Flags ?? '')
+  );
+}
+
+export function PatientsView({
+  patients,
+  doctors,
+  reports,
+  casesWarning,
+  initialPatientId,
+  onOpenReport,
+  onGoToScheduling,
+  onGoToFollowups,
+}: PatientsViewProps) {
+  const { isAr, t } = useLanguage();
+  const {
+    appointments,
+    followUps,
+    medications,
+    patientOverrides,
+    savePatientOverride,
+    addMedication,
+    deleteMedication,
+  } = useWorkspace();
+
+  const [query, setQuery] = useState('');
+  const [riskFilter, setRiskFilter] = useState<'all' | 'red' | 'standard'>('all');
+  const [sortBy, setSortBy] = useState<'id' | 'date' | 'diagnosis'>('id');
+  const [selectedId, setSelectedId] = useState<string>(initialPatientId || '');
+  const [detailTab, setDetailTab] = useState<'profile' | 'timeline' | 'medications' | 'records'>('profile');
+  const [qrOpen, setQrOpen] = useState(false);
+
+  // Medication schedule documentation form (no autonomous dosing!)
+  const [medName, setMedName] = useState('');
+  const [medSchedule, setMedSchedule] = useState('');
+  const [medPurpose, setMedPurpose] = useState('');
+  const [medDuration, setMedDuration] = useState('');
+
+  // Editable browser-local patient profile fields
+  const [editing, setEditing] = useState(false);
+  const [editDraft, setEditDraft] = useState({
+    contactPhone: '',
+    allergies: '',
+    medicalHistory: '',
+    previousComplaints: '',
+    investigationsNote: '',
+    clinicalNotes: '',
+  });
+
+  const { unified, duplicates } = useMemo(() => {
+    const map = new Map<string, UnifiedPatient>();
+    const idCounts = new Map<string, number>();
+
+    for (const p of patients) {
+      const id = clean(p['Patient ID'] || p.Case_ID, `ROW-${p._row}`);
+      idCounts.set(id, (idCounts.get(id) ?? 0) + 1);
+      if (!map.has(id)) {
+        map.set(id, {
+          id,
+          source: 'Cases DB',
+          diagnosis: clean(p.Diagnosis || p.Primary_Diagnosis, 'Unspecified'),
+          region: clean(p.Anatomical_Region, 'Not recorded'),
+          age: clean(p.Age, '—'),
+          sex: clean(p.Sex, '—'),
+          visitDate: clean(p['Visit Date'] || p.Encounter_Date || p.Visit_Date, '—'),
+          redFlag: isRedFlagRow(p),
+          redFlagDetails: clean(p['Red Flag Details'] || p.Red_Flags, 'None documented'),
+          complaint: clean(p['Main Complaint'] || p.Chief_Complaint, 'See source sheet'),
+          action: clean(p['Recommended Action'], 'Clinician review required'),
+          linkedReports: [],
+          linkedDoctorRows: [],
+        });
+      }
+    }
+
+    for (const d of doctors) {
+      const id = clean(d.Case_ID || d['Case ID'] || d.Patient_ID, '');
+      if (!id) continue;
+      if (!map.has(id)) {
+        map.set(id, {
+          id,
+          source: 'Doctor Form',
+          diagnosis: clean(
+            d.Working_Diagnosis || d['Working Diagnosis'] || d.Suspected_Diagnosis || d.Diagnosis,
+            'Submitted via Doctor Form'
+          ),
+          region: clean(d.Anatomical_Region || d.Region, 'Not recorded'),
+          age: clean(d.Age, '—'),
+          sex: clean(d.Sex, '—'),
+          visitDate: clean(d.Timestamp || d.Assessment_Date, '—'),
+          redFlag: isRedFlagRow(d),
+          redFlagDetails: clean(d.Red_Flags || d['Red Flag Assessment'], 'Verify in Doctor_Responses'),
+          complaint: clean(d.Chief_Complaint || d['Main Complaint'], 'See Doctor_Responses sheet'),
+          action: 'Review form submission',
+          linkedReports: [],
+          linkedDoctorRows: [d],
+        });
+      } else {
+        map.get(id)!.linkedDoctorRows.push(d);
+      }
+    }
+
+    for (const r of reports) {
+      const id = clean(r.Case_ID, '');
+      if (!id) continue;
+      if (!map.has(id)) {
+        map.set(id, {
+          id,
+          source: 'SOAP Report',
+          diagnosis: clean(r.Patient_Summary, 'SOAP case').slice(0, 80),
+          region: 'See SOAP report',
+          age: '—',
+          sex: '—',
+          visitDate: clean(r.Generated_At, '—'),
+          redFlag: String(r.Red_Flag_Status ?? '').toLowerCase().includes('flag'),
+          redFlagDetails: clean(r.Red_Flag_Status, 'Check SOAP safety status'),
+          complaint: 'See linked SOAP draft',
+          action: clean(r.Review_Status, 'Pending doctor review'),
+          linkedReports: [r],
+          linkedDoctorRows: [],
+        });
+      } else {
+        map.get(id)!.linkedReports.push(r);
+      }
+    }
+
+    const dupIds = Array.from(idCounts.entries())
+      .filter(([, count]) => count > 1)
+      .map(([id]) => id);
+
+    return { unified: Array.from(map.values()), duplicates: dupIds };
+  }, [patients, doctors, reports]);
+
+  const filtered = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return unified
+      .filter((p) => {
+        if (riskFilter === 'red' && !p.redFlag) return false;
+        if (riskFilter === 'standard' && p.redFlag) return false;
+        if (!q) return true;
+        return (
+          p.id.toLowerCase().includes(q) ||
+          p.diagnosis.toLowerCase().includes(q) ||
+          p.region.toLowerCase().includes(q) ||
+          p.redFlagDetails.toLowerCase().includes(q)
+        );
+      })
+      .sort((a, b) => {
+        if (sortBy === 'diagnosis') return a.diagnosis.localeCompare(b.diagnosis);
+        if (sortBy === 'date') return b.visitDate.localeCompare(a.visitDate);
+        return a.id.localeCompare(b.id);
+      });
+  }, [unified, query, riskFilter, sortBy]);
+
+  const selected =
+    unified.find((p) => p.id === selectedId) || filtered[0] || unified[0] || null;
+
+  const selectedOverride = selected ? patientOverrides[selected.id] ?? {} : {};
+  const selectedAppts = selected ? appointments.filter((a) => a.caseId === selected.id) : [];
+  const selectedFollowUps = selected ? followUps.filter((f) => f.caseId === selected.id) : [];
+  const selectedMeds = selected ? medications.filter((m) => m.caseId === selected.id) : [];
+
+  const startEditing = () => {
+    if (!selected) return;
+    setEditDraft({
+      contactPhone: selectedOverride.contactPhone || '',
+      allergies: selectedOverride.allergies || '',
+      medicalHistory: selectedOverride.medicalHistory || '',
+      previousComplaints: selectedOverride.previousComplaints || '',
+      investigationsNote: selectedOverride.investigationsNote || '',
+      clinicalNotes: selectedOverride.clinicalNotes || '',
+    });
+    setEditing(true);
+  };
+
+  const handleSaveEdit = () => {
+    if (!selected) return;
+    savePatientOverride(selected.id, editDraft);
+    setEditing(false);
+  };
+
+  const handleAddMed = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selected || !medName.trim() || !medSchedule.trim()) return;
+    addMedication({
+      caseId: selected.id,
+      name: medName.trim(),
+      clinicianEnteredSchedule: medSchedule.trim(),
+      purposeNote: medPurpose.trim(),
+      durationNote: medDuration.trim(),
+      doctorVerified: false,
+    });
+    setMedName('');
+    setMedSchedule('');
+    setMedPurpose('');
+    setMedDuration('');
+  };
+
+  const qrUrl = selected
+    ? `${window.location.origin}${window.location.pathname}?view=patients&case=${encodeURIComponent(selected.id)}`
+    : '';
+
+  return (
+    <div className="space-y-5">
+      {casesWarning && (
+        <div className="flex items-start gap-2.5 rounded-xl border border-amber-200 bg-amber-50 p-3.5 text-xs leading-5 text-amber-900 dark:border-amber-900/70 dark:bg-amber-950/30 dark:text-amber-200">
+          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+          <span>{casesWarning}</span>
+        </div>
+      )}
+
+      {duplicates.length > 0 && (
+        <div className="flex items-start gap-2.5 rounded-xl border border-rose-200 bg-rose-50 p-3.5 text-xs leading-5 text-rose-900 dark:border-rose-900/70 dark:bg-rose-950/30 dark:text-rose-200">
+          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+          <span>
+            <b>{isAr ? 'تم اكتشاف معرّفات مكررة:' : 'Duplicate IDs detected:'}</b>{' '}
+            {duplicates.join(', ')}.{' '}
+            {isAr
+              ? 'يرجى التحقق من سجل الحالات لمنع تكرار الملفات.'
+              : 'Review the source worksheet to maintain unique patient identifiers.'}
+          </span>
+        </div>
+      )}
+
+      <div className="grid gap-5 xl:grid-cols-[340px_minmax(0,1fr)]">
+        {/* Patient list sidebar */}
+        <Panel
+          title={isAr ? 'سجل المرضى الاصطناعي' : 'Synthetic patient registry'}
+          sub={`${filtered.length} / ${unified.length}`}
+        >
+          <div className="space-y-2.5">
+            <div className="relative">
+              <Search className="pointer-events-none absolute start-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+              <input
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder={isAr ? 'بحث بالمعرّف أو التشخيص…' : 'Search ID, diagnosis, region…'}
+                className="w-full rounded-xl border border-slate-200 bg-slate-50 ps-8 pe-3 py-2 text-xs outline-none focus:border-teal-500 focus:bg-white dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+              />
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <select
+                value={riskFilter}
+                onChange={(e) => setRiskFilter(e.target.value as 'all' | 'red' | 'standard')}
+                className="flex-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+              >
+                <option value="all">{isAr ? 'كل الحالات' : 'All risk levels'}</option>
+                <option value="red">{isAr ? 'علامات حمراء فقط' : 'Red flags only'}</option>
+                <option value="standard">{isAr ? 'بدون علامات حمراء' : 'No red flag'}</option>
+              </select>
+              <select
+                value={sortBy}
+                onChange={(e) => setSortBy(e.target.value as 'id' | 'date' | 'diagnosis')}
+                className="flex-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+              >
+                <option value="id">{isAr ? 'ترتيب بالمعرّف' : 'Sort by ID'}</option>
+                <option value="date">{isAr ? 'الأحدث أولاً' : 'Newest date'}</option>
+                <option value="diagnosis">{isAr ? 'بالتشخيص' : 'By diagnosis'}</option>
+              </select>
+            </div>
+
+            <div className="max-h-[540px] space-y-2 overflow-y-auto pe-1">
+              {filtered.length === 0 ? (
+                <p className="py-6 text-center text-xs text-slate-500">{t.common.noRecords}</p>
+              ) : (
+                filtered.map((p) => {
+                  const active = selected?.id === p.id;
+                  return (
+                    <button
+                      key={p.id}
+                      type="button"
+                      onClick={() => {
+                        setSelectedId(p.id);
+                        setEditing(false);
+                      }}
+                      className={`w-full rounded-xl border p-3 text-start transition ${
+                        active
+                          ? 'border-teal-500 bg-teal-50/70 dark:border-teal-500 dark:bg-teal-950/30'
+                          : 'border-slate-200 hover:border-teal-300 dark:border-slate-800 dark:hover:border-slate-600'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-mono text-xs font-bold text-slate-900 dark:text-white">
+                          {p.id}
+                        </span>
+                        <span
+                          className={`text-[10px] font-semibold ${
+                            p.redFlag
+                              ? 'text-rose-600 dark:text-rose-400'
+                              : 'text-slate-400 dark:text-slate-500'
+                          }`}
+                        >
+                          {p.redFlag ? (isAr ? 'علامة حمراء' : 'Red flag') : p.source}
+                        </span>
+                      </div>
+                      <div className="mt-1 truncate text-xs text-slate-700 dark:text-slate-300">
+                        {p.diagnosis}
+                      </div>
+                      <div className="mt-1 flex items-center gap-2 text-[10px] text-slate-500 dark:text-slate-400 tabular-nums">
+                        <span>{p.region}</span>
+                        <span>·</span>
+                        <span>{p.age !== '—' ? `${p.age}y` : '—'}</span>
+                        {p.linkedReports.length > 0 && (
+                          <>
+                            <span>·</span>
+                            <span className="text-teal-700 dark:text-teal-400">
+                              {p.linkedReports.length} SOAP
+                            </span>
+                          </>
+                        )}
+                      </div>
+                    </button>
+                  );
+                })
+              )}
+            </div>
+          </div>
+        </Panel>
+
+        {/* Patient detail workspace */}
+        {selected ? (
+          <div className="min-w-0 space-y-4">
+            <section className="rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-[#0d1829]">
+              <div className="flex flex-wrap items-start justify-between gap-4">
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-2 text-[11px] font-medium text-teal-700 dark:text-teal-400">
+                    <span>{isAr ? 'سجل تعليمي اصطناعي' : 'SYNTHETIC EDUCATIONAL RECORD'}</span>
+                    <span>·</span>
+                    <span>{selected.source}</span>
+                  </div>
+                  <h3 className="mt-1 flex flex-wrap items-center gap-2.5 text-xl font-bold text-slate-900 dark:text-white">
+                    <span className="font-mono">{selected.id}</span>
+                    {selected.redFlag && (
+                      <span className="text-xs font-semibold text-rose-600 dark:text-rose-400">
+                        · {isAr ? 'حالة علامة حمراء' : 'Red flag flagged'}
+                      </span>
+                    )}
+                  </h3>
+                  <p className="mt-1 text-sm text-slate-600 dark:text-slate-300">
+                    {selected.diagnosis}
+                  </p>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setQrOpen(true)}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-700 transition hover:border-teal-500 hover:text-teal-700 dark:border-slate-700 dark:text-slate-200"
+                  >
+                    <QrCode className="h-3.5 w-3.5" />
+                    {isAr ? 'رمز QR' : 'QR pass'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={onGoToScheduling}
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-teal-600 px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-teal-700"
+                  >
+                    <CalendarDays className="h-3.5 w-3.5" />
+                    {isAr ? 'جدولة موعد' : 'Schedule'}
+                  </button>
+                </div>
+              </div>
+
+              {/* Horizontal sub-tabs */}
+              <div className="mt-5 flex flex-wrap gap-1 border-b border-slate-200 dark:border-slate-800">
+                {(
+                  [
+                    ['profile', isAr ? 'الملف الطبي' : 'Profile'],
+                    ['timeline', isAr ? 'الجدول الزمني' : 'Timeline'],
+                    ['medications', isAr ? 'جدول الأدوية' : 'Medication Schedule'],
+                    ['records', isAr ? 'التقارير والمواعيد' : 'Linked Records'],
+                  ] as const
+                ).map(([id, label]) => (
+                  <button
+                    key={id}
+                    type="button"
+                    onClick={() => setDetailTab(id)}
+                    className={`border-b-2 px-3.5 py-2 text-xs font-semibold transition ${
+                      detailTab === id
+                        ? 'border-teal-600 text-teal-700 dark:border-teal-400 dark:text-teal-300'
+                        : 'border-transparent text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200'
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+
+              {/* Tab content */}
+              <div className="mt-5">
+                {detailTab === 'profile' && (
+                  <div className="space-y-4">
+                    <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                      <div className="rounded-xl bg-slate-50 p-3 dark:bg-slate-900/70">
+                        <div className="text-[11px] text-slate-500">{isAr ? 'المنطقة التشريحية' : 'Anatomical region'}</div>
+                        <div className="mt-1 text-sm font-semibold text-slate-900 dark:text-white">{selected.region}</div>
+                      </div>
+                      <div className="rounded-xl bg-slate-50 p-3 dark:bg-slate-900/70">
+                        <div className="text-[11px] text-slate-500">{isAr ? 'العمر / الجنس' : 'Age / Sex'}</div>
+                        <div className="mt-1 text-sm font-semibold tabular-nums text-slate-900 dark:text-white">
+                          {selected.age} · {selected.sex}
+                        </div>
+                      </div>
+                      <div className="rounded-xl bg-slate-50 p-3 dark:bg-slate-900/70">
+                        <div className="text-[11px] text-slate-500">{isAr ? 'تاريخ الزيارة' : 'Visit date'}</div>
+                        <div className="mt-1 text-sm font-semibold tabular-nums text-slate-900 dark:text-white">
+                          {selected.visitDate}
+                        </div>
+                      </div>
+                      <div className="rounded-xl bg-slate-50 p-3 dark:bg-slate-900/70">
+                        <div className="text-[11px] text-slate-500">{isAr ? 'التقارير المرتبطة' : 'SOAP reports'}</div>
+                        <div className="mt-1 text-sm font-semibold tabular-nums text-slate-900 dark:text-white">
+                          {selected.linkedReports.length}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div
+                      className={`rounded-xl border p-4 text-xs leading-6 ${
+                        selected.redFlag
+                          ? 'border-rose-200 bg-rose-50/60 text-rose-900 dark:border-rose-900/70 dark:bg-rose-950/25 dark:text-rose-200'
+                          : 'border-slate-200 bg-slate-50 text-slate-700 dark:border-slate-800 dark:bg-slate-900/60 dark:text-slate-300'
+                      }`}
+                    >
+                      <div className="font-semibold">
+                        {isAr ? 'تفاصيل العلامات الحمراء والإجراء المقترح' : 'Red-flag status & recommended action'}
+                      </div>
+                      <p className="mt-1">{selected.redFlagDetails}</p>
+                      <p className="mt-1 opacity-80">{selected.action}</p>
+                    </div>
+
+                    <div className="rounded-xl border border-slate-200 p-4 dark:border-slate-800">
+                      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <h4 className="text-sm font-semibold text-slate-900 dark:text-white">
+                            {isAr ? 'معلومات سريرية إضافية (محلية للتجربة)' : 'Extended clinical profile (browser-local overlay)'}
+                          </h4>
+                          <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                            {t.common.localDemoLabel}
+                          </p>
+                        </div>
+                        {!editing && (
+                          <button
+                            type="button"
+                            onClick={startEditing}
+                            className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:border-teal-500 dark:border-slate-600 dark:text-slate-200"
+                          >
+                            {t.common.edit}
+                          </button>
+                        )}
+                      </div>
+
+                      {editing ? (
+                        <div className="grid gap-3 sm:grid-cols-2">
+                          {(
+                            [
+                              ['contactPhone', isAr ? 'هاتف التواصل (تجريبي)' : 'Contact phone (synthetic)'],
+                              ['allergies', isAr ? 'الحساسيات' : 'Allergies'],
+                              ['medicalHistory', isAr ? 'التاريخ الطبي' : 'Medical history'],
+                              ['previousComplaints', isAr ? 'الشكاوى العظمية السابقة' : 'Previous orthopedic complaints'],
+                              ['investigationsNote', isAr ? 'الفحوصات والأشعة' : 'Relevant investigations'],
+                              ['clinicalNotes', isAr ? 'ملاحظات الطبيب' : 'Clinician notes'],
+                            ] as const
+                          ).map(([key, label]) => (
+                            <label key={key} className="block">
+                              <span className="mb-1 block text-[11px] font-medium text-slate-600 dark:text-slate-300">
+                                {label}
+                              </span>
+                              <textarea
+                                rows={2}
+                                value={editDraft[key]}
+                                onChange={(e) =>
+                                  setEditDraft((prev) => ({ ...prev, [key]: e.target.value }))
+                                }
+                                className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs outline-none focus:border-teal-500 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+                              />
+                            </label>
+                          ))}
+                          <div className="flex gap-2 sm:col-span-2">
+                            <button
+                              type="button"
+                              onClick={handleSaveEdit}
+                              className="rounded-xl bg-teal-600 px-4 py-2 text-xs font-semibold text-white hover:bg-teal-700"
+                            >
+                              {t.common.save}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setEditing(false)}
+                              className="rounded-xl border border-slate-300 px-4 py-2 text-xs font-semibold text-slate-700 dark:border-slate-600 dark:text-slate-200"
+                            >
+                              {t.common.cancel}
+                            </button>
+                          </div>
+                        </div>
+                      ) : (
+                        <div className="grid gap-3 text-xs sm:grid-cols-2">
+                          <div>
+                            <span className="text-slate-400">{isAr ? 'الهاتف:' : 'Contact:'}</span>{' '}
+                            <span className="text-slate-800 dark:text-slate-200">
+                              {selectedOverride.contactPhone || '—'}
+                            </span>
+                          </div>
+                          <div>
+                            <span className="text-slate-400">{isAr ? 'الحساسيات:' : 'Allergies:'}</span>{' '}
+                            <span className="text-slate-800 dark:text-slate-200">
+                              {selectedOverride.allergies || 'Not documented'}
+                            </span>
+                          </div>
+                          <div>
+                            <span className="text-slate-400">{isAr ? 'التاريخ الطبي:' : 'Medical history:'}</span>{' '}
+                            <span className="text-slate-800 dark:text-slate-200">
+                              {selectedOverride.medicalHistory || 'Not documented'}
+                            </span>
+                          </div>
+                          <div>
+                            <span className="text-slate-400">{isAr ? 'شكاوى سابقة:' : 'Previous complaints:'}</span>{' '}
+                            <span className="text-slate-800 dark:text-slate-200">
+                              {selectedOverride.previousComplaints || 'Not documented'}
+                            </span>
+                          </div>
+                          <div className="sm:col-span-2">
+                            <span className="text-slate-400">{isAr ? 'الفحوصات:' : 'Investigations:'}</span>{' '}
+                            <span className="text-slate-800 dark:text-slate-200">
+                              {selectedOverride.investigationsNote || 'Not documented'}
+                            </span>
+                          </div>
+                          <div className="sm:col-span-2">
+                            <span className="text-slate-400">{isAr ? 'ملاحظات:' : 'Notes:'}</span>{' '}
+                            <span className="text-slate-800 dark:text-slate-200">
+                              {selectedOverride.clinicalNotes || '—'}
+                            </span>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                )}
+
+                {detailTab === 'timeline' && (
+                  <div className="space-y-3">
+                    {[
+                      {
+                        date: selected.visitDate,
+                        title: isAr ? 'تسجيل الحالة الأساسية' : 'Baseline case record',
+                        detail: selected.complaint,
+                      },
+                      ...selected.linkedDoctorRows.map((d) => ({
+                        date: clean(d.Timestamp || d.Assessment_Date, '—'),
+                        title: isAr ? 'نموذج تقييم الطبيب' : 'Doctor_Responses submission',
+                        detail: clean(d.Working_Diagnosis || d.Diagnosis, 'Doctor assessment logged'),
+                      })),
+                      ...selected.linkedReports.map((r) => ({
+                        date: clean(r.Generated_At, '—'),
+                        title: `${isAr ? 'تقرير SOAP' : 'SOAP Report'} · ${clean(r.Report_ID)}`,
+                        detail: clean(r.Review_Status, 'Pending doctor review'),
+                      })),
+                      ...selectedAppts.map((a) => ({
+                        date: `${a.date} ${a.time}`,
+                        title: `${isAr ? 'موعد' : 'Appointment'} · ${a.status}`,
+                        detail: `${a.reason} — ${a.doctor}`,
+                      })),
+                      ...selectedFollowUps.map((f) => ({
+                        date: f.dueDate,
+                        title: `${isAr ? 'متابعة' : 'Follow-up'} · ${f.status}`,
+                        detail: f.reason,
+                      })),
+                    ].map((ev, i) => (
+                      <div
+                        key={i}
+                        className="flex items-start gap-3 rounded-xl border border-slate-200 p-3 text-xs dark:border-slate-800"
+                      >
+                        <UserCheck className="mt-0.5 h-4 w-4 shrink-0 text-teal-600 dark:text-teal-400" />
+                        <div className="min-w-0">
+                          <div className="font-semibold text-slate-900 dark:text-white">{ev.title}</div>
+                          <div className="text-[11px] text-slate-400 tabular-nums">{ev.date}</div>
+                          <p className="mt-1 text-slate-600 dark:text-slate-300">{ev.detail}</p>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {detailTab === 'medications' && (
+                  <div className="space-y-4">
+                    <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs leading-5 text-amber-900 dark:border-amber-900/70 dark:bg-amber-950/30 dark:text-amber-200">
+                      {isAr
+                        ? 'أداة توثيق يدوي فقط: تُدخل الجرعات والمواعيد بواسطة الطبيب المرخّص. لا يقوم النظام بوصف الأدوية أو حساب الجرعات تلقائيًا.'
+                        : 'Documentation only: clinician-entered schedule reference. OrthoClinic AI never prescribes medications, selects doses, or alters treatment orders autonomously.'}
+                    </div>
+
+                    <form onSubmit={handleAddMed} className="grid gap-2.5 sm:grid-cols-2">
+                      <input
+                        value={medName}
+                        onChange={(e) => setMedName(e.target.value)}
+                        placeholder={isAr ? 'اسم الدواء (كما وثّقه الطبيب)' : 'Medication name (clinician-entered)'}
+                        className="rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs outline-none focus:border-teal-500 dark:border-slate-700 dark:bg-slate-900"
+                      />
+                      <input
+                        value={medSchedule}
+                        onChange={(e) => setMedSchedule(e.target.value)}
+                        placeholder={isAr ? 'الجدول الزمني الموثّق (مثال: مرتين يوميًا)' : 'Clinician-approved schedule note'}
+                        className="rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs outline-none focus:border-teal-500 dark:border-slate-700 dark:bg-slate-900"
+                      />
+                      <input
+                        value={medPurpose}
+                        onChange={(e) => setMedPurpose(e.target.value)}
+                        placeholder={isAr ? 'الغرض / ملاحظة التثقيف' : 'Purpose / patient education note'}
+                        className="rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs outline-none focus:border-teal-500 dark:border-slate-700 dark:bg-slate-900"
+                      />
+                      <div className="flex gap-2">
+                        <input
+                          value={medDuration}
+                          onChange={(e) => setMedDuration(e.target.value)}
+                          placeholder={isAr ? 'المدة' : 'Duration note'}
+                          className="flex-1 rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs outline-none focus:border-teal-500 dark:border-slate-700 dark:bg-slate-900"
+                        />
+                        <button
+                          type="submit"
+                          className="inline-flex items-center gap-1 rounded-xl bg-teal-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-teal-700"
+                        >
+                          <Plus className="h-3.5 w-3.5" />
+                          {isAr ? 'إضافة' : 'Add'}
+                        </button>
+                      </div>
+                    </form>
+
+                    {selectedMeds.length === 0 ? (
+                      <p className="py-4 text-center text-xs text-slate-500">
+                        {isAr ? 'لا توجد جداول أدوية موثّقة محليًا لهذه الحالة.' : 'No medication schedules documented for this synthetic case yet.'}
+                      </p>
+                    ) : (
+                      <div className="space-y-2">
+                        {selectedMeds.map((m) => (
+                          <div
+                            key={m.id}
+                            className="flex items-start justify-between gap-3 rounded-xl border border-slate-200 p-3 text-xs dark:border-slate-800"
+                          >
+                            <div className="flex items-start gap-2.5">
+                              <Pill className="mt-0.5 h-4 w-4 shrink-0 text-teal-600" />
+                              <div>
+                                <div className="font-semibold text-slate-900 dark:text-white">{m.name}</div>
+                                <div className="text-slate-600 dark:text-slate-300">
+                                  {m.clinicianEnteredSchedule}
+                                  {m.durationNote ? ` · ${m.durationNote}` : ''}
+                                </div>
+                                {m.purposeNote && (
+                                  <div className="mt-0.5 text-[11px] text-slate-500">{m.purposeNote}</div>
+                                )}
+                              </div>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => deleteMedication(m.id)}
+                              aria-label="Remove entry"
+                              className="rounded-lg p-1 text-slate-400 hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-950/30"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {detailTab === 'records' && (
+                  <div className="space-y-4">
+                    <div>
+                      <h4 className="mb-2 flex items-center gap-2 text-xs font-bold text-slate-700 dark:text-slate-200">
+                        <FileText className="h-3.5 w-3.5 text-teal-600" />
+                        {isAr ? 'تقارير SOAP المرتبطة' : 'Linked SOAP Reports'} ({selected.linkedReports.length})
+                      </h4>
+                      {selected.linkedReports.length === 0 ? (
+                        <p className="text-xs text-slate-500">
+                          {isAr ? 'لا توجد تقارير SOAP مرتبطة بهذه الحالة.' : 'No SOAP reports linked to this ID yet.'}
+                        </p>
+                      ) : (
+                        <div className="space-y-2">
+                          {selected.linkedReports.map((r) => (
+                            <button
+                              key={r.Report_ID}
+                              type="button"
+                              onClick={() => onOpenReport(clean(r.Report_ID))}
+                              className="flex w-full items-center justify-between gap-2 rounded-xl border border-slate-200 p-3 text-start text-xs transition hover:border-teal-500 dark:border-slate-800"
+                            >
+                              <div>
+                                <div className="font-semibold text-slate-900 dark:text-white">
+                                  {clean(r.Report_ID)}
+                                </div>
+                                <div className="text-[11px] text-slate-500">{clean(r.Review_Status)}</div>
+                              </div>
+                              <span className="font-semibold text-teal-700 dark:text-teal-400">
+                                {isAr ? 'فتح ←' : 'Open →'}
+                              </span>
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="grid gap-3 sm:grid-cols-2">
+                      <button
+                        type="button"
+                        onClick={onGoToScheduling}
+                        className="flex items-center gap-3 rounded-xl border border-slate-200 p-3.5 text-start text-xs transition hover:border-teal-500 dark:border-slate-800"
+                      >
+                        <CalendarDays className="h-4 w-4 text-teal-600" />
+                        <div>
+                          <div className="font-semibold text-slate-900 dark:text-white">
+                            {isAr ? 'المواعيد المحلية' : 'Appointments'} ({selectedAppts.length})
+                          </div>
+                          <div className="text-[11px] text-slate-500">{t.common.localDemoLabel}</div>
+                        </div>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={onGoToFollowups}
+                        className="flex items-center gap-3 rounded-xl border border-slate-200 p-3.5 text-start text-xs transition hover:border-teal-500 dark:border-slate-800"
+                      >
+                        <CalendarClock className="h-4 w-4 text-teal-600" />
+                        <div>
+                          <div className="font-semibold text-slate-900 dark:text-white">
+                            {isAr ? 'المتابعات المحلية' : 'Follow-ups'} ({selectedFollowUps.length})
+                          </div>
+                          <div className="text-[11px] text-slate-500">{t.common.localDemoLabel}</div>
+                        </div>
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            </section>
+          </div>
+        ) : (
+          <Panel title={isAr ? 'لا توجد حالة محددة' : 'No patient selected'}>
+            <p className="text-sm text-slate-500">{t.common.noRecords}</p>
+          </Panel>
+        )}
+      </div>
+
+      <QrCodeModal
+        open={qrOpen}
+        title={selected ? `${isAr ? 'مرجع الحالة' : 'Synthetic Case'} ${selected.id}` : ''}
+        referenceId={selected?.id || ''}
+        value={qrUrl || selected?.id || 'ORTHOCLINIC-DEMO'}
+        subtitle={isAr ? 'رابط مرجعي داخلي غير سري' : 'Internal non-confidential deep link'}
+        onClose={() => setQrOpen(false)}
+      />
+    </div>
+  );
+}

@@ -10,7 +10,9 @@ import {
   PHASE1_CATEGORY_SCORES,
 } from '../data/registers';
 import type { SheetRow } from '../lib/api';
+import { escapeHtml } from '../utils/print';
 import { Panel } from './ClinicUI';
+import { PrintActionButton } from './PrintButton';
 
 interface Phase1LibraryViewProps {
   gids: Record<string, number>;
@@ -358,13 +360,42 @@ export function Phase1LibraryView({
                     ? 'Copy failed'
                     : 'Copy structured note'}
               </button>
-              <button
-                type="button"
-                onClick={() => window.print()}
-                className="rounded-lg border border-teal-300 px-2.5 py-1.5 text-xs font-semibold text-teal-800 transition hover:bg-teal-50 dark:border-teal-800 dark:text-teal-200 dark:hover:bg-teal-950/30"
-              >
-                Print form
-              </button>
+              <PrintActionButton
+                label="Print form"
+                title={`Structured Doctor Intake — ${activeTemplate.name}`}
+                subtitle={`Checklist progress: ${checkedCount}/${totalItems} (${progressPct}%) · Synthetic template`}
+                filename={`intake-${activeTemplate.id}`}
+                getBodyHtml={() => `
+                  <div class="section section-warn">
+                    <strong>Evidence guardrail:</strong> ${escapeHtml(activeTemplate.guardrailNote)}
+                  </div>
+                  <div class="section section-muted">
+                    <h3>Header / Case Fields</h3>
+                    <div class="grid-2">
+                      ${COMMON_INTAKE_FIELDS.map(
+                        (f) => `<div><strong>${escapeHtml(f.label)}:</strong> ${escapeHtml(activeHeader[f.key] || '—')}</div>`
+                      ).join('')}
+                    </div>
+                  </div>
+                  ${activeTemplate.sections
+                    .map(
+                      (s, si) => `
+                    <div class="section ${s.isRedFlag ? 'section-warn' : ''}">
+                      <h3>${escapeHtml(s.title)}${s.isRedFlag ? ' (Red Flags)' : ''}</h3>
+                      <ul style="list-style:none;padding-inline-start:0;">
+                        ${s.items
+                          .map((item, ii) => {
+                            const checked = Boolean(checkedMap[itemKey(activeTemplate.id, si, ii)]);
+                            return `<li>${checked ? '☑' : '☐'} ${escapeHtml(item)}</li>`;
+                          })
+                          .join('')}
+                      </ul>
+                    </div>`
+                    )
+                    .join('')}
+                `}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-teal-300 px-2.5 py-1.5 text-xs font-semibold text-teal-800 transition hover:bg-teal-50 dark:border-teal-800 dark:text-teal-200 dark:hover:bg-teal-950/30"
+              />
             </div>
           </div>
 

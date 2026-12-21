@@ -14,10 +14,23 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
+import {
+  AlertTriangle,
+  CalendarClock,
+  CalendarDays,
+  ClipboardCheck,
+  Clock,
+  FileText,
+  FolderKanban,
+  Users,
+} from 'lucide-react';
+import { useLanguage } from '../context/LanguageContext';
+import { useWorkspace } from '../context/WorkspaceContext';
 import { DOCTOR_FORM_URL, PATIENT_FORM_URL } from '../data/registers';
 import { postConsult, type SheetRow } from '../lib/api';
+import type { DashboardView } from '../types/ortho';
 import { clean, excerpt, tone } from '../utils/formatters';
-import { Bars, Panel } from './ClinicUI';
+import { Bars, KpiCard, Panel } from './ClinicUI';
 
 interface OverviewViewProps {
   patients: SheetRow[];
@@ -27,6 +40,7 @@ interface OverviewViewProps {
   reports: SheetRow[];
   syncedAt: string;
   onOpenReport: (reportId: string) => void;
+  onNavigate?: (view: DashboardView) => void;
 }
 
 const BLUE = '#4285F4';
@@ -89,7 +103,10 @@ export function OverviewView({
   reports,
   syncedAt,
   onOpenReport,
+  onNavigate,
 }: OverviewViewProps) {
+  const { isAr } = useLanguage();
+  const { appointments, followUps } = useWorkspace();
   const [diagnosisFilter, setDiagnosisFilter] = useState('All');
   const [sexFilter, setSexFilter] = useState('All');
   const [redFlagFilter, setRedFlagFilter] = useState<'All' | 'Red Flag' | 'Non-Red Flag'>('All');
@@ -345,10 +362,109 @@ export function OverviewView({
     }
   }
 
+  const activePatientIds = useMemo(() => {
+    const ids = new Set<string>();
+    patients.forEach((p) => {
+      const id = String(p['Patient ID'] ?? p.Case_ID ?? '').trim();
+      if (id) ids.add(id);
+    });
+    reports.forEach((r) => {
+      const id = String(r.Case_ID ?? '').trim();
+      if (id) ids.add(id);
+    });
+    return ids.size;
+  }, [patients, reports]);
+
+  const scheduledAppts = appointments.filter(
+    (a) => a.status === 'Scheduled' || a.status === 'Confirmed'
+  ).length;
+  const openFollowUps = followUps.filter((f) => f.status !== 'Completed').length;
+  const totalRedFlagCount = patients.filter(isRedFlagRow).length;
+  const reviewedReportsCount = reports.length - pendingReports.length;
+  const reviewPct = reports.length ? (reviewedReportsCount / reports.length) * 100 : 0;
+  const followUpPct = followUps.length
+    ? ((followUps.length - openFollowUps) / followUps.length) * 100
+    : 0;
+  const redFlagPct = patients.length ? (totalRedFlagCount / patients.length) * 100 : 0;
+
   return (
-    <div className="space-y-6">
+    <div className="space-y-5">
+      {/* 8 Derived Clinical KPI Cards */}
+      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        <KpiCard
+          label={isAr ? 'إجمالي الحالات المسجلة' : 'Total Registered Cases'}
+          value={patients.length}
+          detail={patients.length ? casesTab : isAr ? 'قاعدة الحالات غير متاحة' : 'Cases sheet unavailable'}
+          tone="blue"
+          icon={<FolderKanban className="h-4 w-4" />}
+          onClick={() => onNavigate?.('patients')}
+        />
+        <KpiCard
+          label={isAr ? 'المرضى الفريدون النشطون' : 'Active Unique Patients'}
+          value={activePatientIds}
+          detail={isAr ? 'من قاعدة الحالات وتقارير SOAP' : 'Across cases DB & SOAP reports'}
+          tone="teal"
+          icon={<Users className="h-4 w-4" />}
+          onClick={() => onNavigate?.('patients')}
+        />
+        <KpiCard
+          label={isAr ? 'التقييمات المكتملة' : 'Completed Assessments'}
+          value={doctorsCount}
+          detail="Doctor_Responses"
+          tone="teal"
+          icon={<ClipboardCheck className="h-4 w-4" />}
+          onClick={() => onNavigate?.('intake')}
+        />
+        <KpiCard
+          label={isAr ? 'مراجعات سريرية معلّقة' : 'Pending Clinical Reviews'}
+          value={pendingReports.length}
+          detail={`${reviewedReportsCount}/${reports.length} ${isAr ? 'تمت مراجعتها' : 'reviewed'}`}
+          tone="amber"
+          progressPct={reports.length ? reviewPct : undefined}
+          icon={<Clock className="h-4 w-4" />}
+          onClick={() => onNavigate?.('reports')}
+        />
+        <KpiCard
+          label={isAr ? 'تقارير SOAP المُنشأة' : 'Generated SOAP Reports'}
+          value={reports.length}
+          detail="SOAP_Reports"
+          tone="slate"
+          icon={<FileText className="h-4 w-4" />}
+          onClick={() => onNavigate?.('reports')}
+        />
+        <KpiCard
+          label={isAr ? 'حالات العلامات الحمراء' : 'Red-Flag Cases'}
+          value={totalRedFlagCount}
+          detail={patients.length ? `${redFlagPct.toFixed(1)}% ${isAr ? 'من الحالات' : 'of loaded cases'}` : '—'}
+          tone="rose"
+          progressPct={patients.length ? redFlagPct : undefined}
+          icon={<AlertTriangle className="h-4 w-4" />}
+          onClick={() => {
+            setRedFlagFilter('Red Flag');
+            setPage(0);
+          }}
+        />
+        <KpiCard
+          label={isAr ? 'المواعيد المجدولة' : 'Scheduled Appointments'}
+          value={scheduledAppts}
+          detail={isAr ? 'محليًا في هذا المتصفح' : 'Browser-local demo schedule'}
+          tone="blue"
+          icon={<CalendarDays className="h-4 w-4" />}
+          onClick={() => onNavigate?.('scheduling')}
+        />
+        <KpiCard
+          label={isAr ? 'المتابعات المتبقية' : 'Outstanding Follow-ups'}
+          value={openFollowUps}
+          detail={followUps.length ? `${Math.round(followUpPct)}% ${isAr ? 'مكتمل' : 'completed'}` : isAr ? 'محليًا في المتصفح' : 'Browser-local tracker'}
+          tone="amber"
+          progressPct={followUps.length ? followUpPct : undefined}
+          icon={<CalendarClock className="h-4 w-4" />}
+          onClick={() => onNavigate?.('followups')}
+        />
+      </div>
+
       {/* Looker Studio-style Filter Toolbar */}
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white px-4 py-3 shadow-xs dark:border-slate-700 dark:bg-slate-800">
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white px-4 py-3 shadow-xs dark:border-slate-800 dark:bg-[#0d1829]">
         <div className="flex flex-wrap items-center gap-2">
           <span className="mr-1 text-[11px] font-bold uppercase tracking-wider text-blue-600 dark:text-blue-400">
             Filters

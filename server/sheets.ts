@@ -154,21 +154,36 @@ function classifyAnatomicalRegion(complaintRaw: string): string {
 }
 
 function mapCaseRow(r: SheetRow): SheetRow {
-  const complaint = String(r['Main Complaint'] ?? '');
-  const diagnosis = String(r.Diagnosis ?? '');
-  const visitDate = String(r['Visit Date'] ?? '');
-  const redFlagStatus = String(r['Red Flag Status'] ?? '');
-  const redFlagDetails = String(r['Red Flag Details'] ?? '');
+  const complaint = String(
+    r['Main Complaint'] ?? r.Chief_Complaint ?? r.Complaint ?? r.Symptoms ?? ''
+  ).trim();
+  const diagnosis = String(
+    r.Diagnosis ?? r.Primary_Diagnosis ?? r.Condition ?? r.Disease_Group ?? ''
+  ).trim();
+  const visitDate = String(
+    r['Visit Date'] ?? r.Visit_Date ?? r.Encounter_Date ?? r.Date ?? ''
+  ).trim();
+  const redFlagStatus = String(
+    r['Red Flag Status'] ?? r.Red_Flag_Status ?? r.Red_Flag ?? ''
+  ).trim();
+  const redFlagDetails = String(
+    r['Red Flag Details'] ?? r.Red_Flag_Details ?? r.Red_Flags ?? ''
+  ).trim();
+  const patientId = String(r['Patient ID'] ?? r.Patient_ID ?? r.Case_ID ?? '').trim();
 
   return {
     ...r,
-    Case_ID: String(r['Patient ID'] ?? ''),
+    'Patient ID': patientId || String(r['Patient ID'] ?? ''),
+    Case_ID: patientId || String(r.Case_ID ?? ''),
+    Diagnosis: diagnosis || String(r.Diagnosis ?? ''),
     Primary_Diagnosis: diagnosis,
-    Anatomical_Region: classifyAnatomicalRegion(complaint),
+    Anatomical_Region: String(r.Anatomical_Region ?? '').trim() || classifyAnatomicalRegion(complaint),
+    'Main Complaint': complaint || String(r['Main Complaint'] ?? ''),
+    'Visit Date': visitDate || String(r['Visit Date'] ?? ''),
     Visit_Date: visitDate,
     Encounter_Date: visitDate,
     Chief_Complaint: complaint,
-    Disease_Group: diagnosis,
+    Disease_Group: String(r.Disease_Group ?? '').trim() || diagnosis,
     Red_Flags: redFlagDetails || redFlagStatus,
     Red_Flag_Status: redFlagStatus,
   };
@@ -262,6 +277,7 @@ export async function fetchDashboardData(bypassCache = false): Promise<Dashboard
 
   let casesValues: unknown[][] = [];
   let casesWarning: string | undefined;
+  let externalCasesErrStatus: number | undefined;
   try {
     const casesRange = `'${CASES_TAB.replace(/'/g, "''")}'!A1:K`;
     const casesRes = await sheets.spreadsheets.values.get({
@@ -274,8 +290,29 @@ export async function fetchDashboardData(bypassCache = false): Promise<Dashboard
     if (err instanceof ServiceAccountNotConfiguredError) {
       throw err;
     }
-    const status = extractHttpStatus(err);
-    casesWarning = `Could not read patient analytics sheet "${CASES_TAB}" (Google Sheets ${status}). Verify the spreadsheet still exists, CASES_TAB matches, and it is shared with the service account.`;
+    externalCasesErrStatus = extractHttpStatus(err);
+  }
+
+  // Safe fallback: if external cases sheet failed or was empty, check the main workbook's `Cases` tab
+  if (rowsOf(casesValues).length === 0) {
+    try {
+      const mainCasesRes = await sheets.spreadsheets.values.get({
+        spreadsheetId: MAIN_SHEET_ID,
+        range: "'Cases'!A1:Z",
+        valueRenderOption: 'FORMATTED_VALUE',
+      });
+      const fallbackValues = mainCasesRes.data.values ?? [];
+      if (rowsOf(fallbackValues).length > 0) {
+        casesValues = fallbackValues;
+        externalCasesErrStatus = undefined;
+      }
+    } catch {
+      // Keep original externalCasesErrStatus warning below if fallback tab is unavailable
+    }
+  }
+
+  if (rowsOf(casesValues).length === 0 && externalCasesErrStatus !== undefined) {
+    casesWarning = `Could not read patient analytics sheet "${CASES_TAB}" (Google Sheets ${externalCasesErrStatus}) and the main workbook "Cases" tab had no records. Verify the spreadsheet exists, CASES_TAB matches, and it is shared with the service account.`;
     console.warn(casesWarning);
   }
 

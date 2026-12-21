@@ -19,7 +19,9 @@ import {
 } from '../data/registers';
 import type { SheetRow } from '../lib/api';
 import { clean, excerpt } from '../utils/formatters';
+import { snapshotElementForPrint } from '../utils/print';
 import { Panel } from './ClinicUI';
+import { PrintActionButton } from './PrintButton';
 
 interface TraceabilityViewProps {
   gids: Record<string, number>;
@@ -345,16 +347,22 @@ export function TraceabilityView({ gids, traceabilityRows }: TraceabilityViewPro
                 ? 'Copy failed'
                 : 'Copy safety statement'}
           </button>
-          <button
-            type="button"
-            onClick={() => window.print()}
-            className="rounded-lg border border-teal-300 px-2.5 py-1.5 text-xs font-semibold text-teal-800 transition hover:bg-teal-50 dark:border-teal-800 dark:text-teal-200 dark:hover:bg-teal-950/30"
-          >
-            Print page
-          </button>
+          <PrintActionButton
+            label="Print page"
+            title="OrthoClinic AI — Safety & Data Governance Statement"
+            subtitle="Synthetic Data · Human Checkpoints · Egyptian Law 151/2020"
+            filename="orthoclinic-safety-governance"
+            getBodyHtml={() =>
+              snapshotElementForPrint(document.querySelector('[data-print="trace-safety"]'))
+            }
+            className="inline-flex items-center gap-1.5 rounded-lg border border-teal-300 px-2.5 py-1.5 text-xs font-semibold text-teal-800 transition hover:bg-teal-50 dark:border-teal-800 dark:text-teal-200 dark:hover:bg-teal-950/30"
+          />
         </div>
 
-        <article className="space-y-4 rounded-xl border border-slate-200 bg-white p-5 text-xs leading-6 text-slate-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200">
+        <article
+          data-print="trace-safety"
+          className="space-y-4 rounded-xl border border-slate-200 bg-white p-5 text-xs leading-6 text-slate-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+        >
           <div className="border-b border-slate-200 pb-3 dark:border-slate-700">
             <div className="text-[10px] font-bold uppercase tracking-[.16em] text-teal-700 dark:text-teal-300">
               ACADEMIC DEMONSTRATION PROTOTYPE · NOT FOR REAL PATIENT CARE

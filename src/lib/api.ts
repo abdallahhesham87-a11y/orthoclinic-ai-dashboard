@@ -17,6 +17,53 @@ export interface SheetMeta {
   gids: Record<string, number>;
 }
 
+export interface HealthStatus {
+  ok: boolean;
+  sheetsReachable: boolean;
+  geminiConfigured: boolean;
+  serviceAccountConfigured: boolean;
+  casesTab: string;
+}
+
+export interface ClinicalConsultInput {
+  presentingComplaint: string;
+  historyOfPresentIllness?: string;
+  duration?: string;
+  painCharacteristics?: string;
+  medicalHistory?: string;
+  physicalExam?: string;
+  investigations?: string;
+  previousTreatments?: string;
+  redFlagSymptoms?: string;
+  language?: 'en' | 'ar';
+}
+
+export interface ClinicalConsultOutput {
+  clinicalSummary: string;
+  differentials: Array<{ condition: string; rationale: string; status: string }>;
+  supportingFeatures: string[];
+  missingInformation: string[];
+  examRecommendations: string[];
+  investigationsToConsider: string[];
+  redFlags: string[];
+  guidelineReferences: string[];
+  suggestedNextSteps: string[];
+  suppliedSummary: string;
+  inferenceNote: string;
+  verifiedEvidenceNote: string;
+  safetyNotice: string;
+  inputInsufficient: boolean;
+}
+
+export async function fetchHealth(): Promise<HealthStatus> {
+  const res = await fetch('/api/health');
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(body?.error || `Server returned ${res.status}.`);
+  }
+  return body as HealthStatus;
+}
+
 export async function fetchDashboardData(refresh = false): Promise<DashboardData> {
   const res = await fetch(refresh ? '/api/data?refresh=1' : '/api/data');
   const body = await res.json().catch(() => ({}));
@@ -53,6 +100,21 @@ export async function postConsult(
       body?.limitations ?? 'AI-generated aggregate summary; verify against the source spreadsheet.'
     ),
   };
+}
+
+export async function postClinicalConsult(
+  input: ClinicalConsultInput
+): Promise<ClinicalConsultOutput> {
+  const res = await fetch('/api/clinical-consult', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(input),
+  });
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(body?.error || 'The structured clinical consultation could not be completed.');
+  }
+  return body as ClinicalConsultOutput;
 }
 
 export async function postSignoff(params: {

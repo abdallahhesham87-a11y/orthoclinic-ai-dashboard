@@ -4,6 +4,46 @@ import type { DashboardDataPayload, SheetRow } from './sheets.ts';
 const SYSTEM_INSTRUCTION =
   'You are the OrthoClinic AI aggregate data assistant for an academic demonstration. Answer only from the supplied synthetic aggregate dataset. Do not claim these cases represent real clinic prevalence, outcomes, or epidemiology. Do not infer causation, make patient-specific diagnoses, triage individuals, prescribe, or provide treatment instructions. If asked a clinical question, state that this panel is for aggregate service data and direct the user to the Phase 1 clinical knowledge library and a responsible clinician. Show counts and denominators when available. State when the data do not support an answer. Never invent missing values. Return a concise answer and a separate limitations note.';
 
+const CLINICAL_CONSULT_INSTRUCTION =
+  'You are OrthoClinic AI, an academic orthopedic clinical decision-support and educational assistant. You are NOT an autonomous diagnostic or prescribing system. Analyze ONLY the clinician-supplied synthetic/de-identified case details. Rules:\n' +
+  '1. Strictly distinguish between (a) supplied information, (b) missing information, (c) clinical inference, and (d) verified evidence.\n' +
+  '2. NEVER invent physical examination findings, imaging/lab results, patient history, drug doses, or fake PMIDs/DOIs/numeric guideline thresholds (for example, do NOT attribute numeric CTS-6 cutoffs to AAOS 2024).\n' +
+  '3. NEVER present a speculative diagnosis as confirmed. Use cautious phrasing ("consider", "evaluate for", "cannot exclude").\n' +
+  '4. Do NOT prescribe specific medication doses or authorize procedures/discharge.\n' +
+  '5. Highlight potential orthopedic red flags (e.g., cauda equina syndrome, compartment syndrome, neurovascular compromise, open fracture, septic joint, malignancy/infection signs, acute tendon rupture) clearly based on supplied data AND flag which red-flag checks are missing.\n' +
+  '6. If input is gibberish, nonsensical, or insufficient for clinical reasoning, explicitly state that the input is insufficient and list what structured orthopedic history is needed rather than hallucinating a differential.\n' +
+  '7. Return concise, structured JSON strictly matching the schema. Respond in the requested language (English or Arabic) for prose fields while keeping standard medical terms clear.';
+
+export interface ClinicalConsultInput {
+  presentingComplaint: string;
+  historyOfPresentIllness?: string;
+  duration?: string;
+  painCharacteristics?: string;
+  medicalHistory?: string;
+  physicalExam?: string;
+  investigations?: string;
+  previousTreatments?: string;
+  redFlagSymptoms?: string;
+  language?: 'en' | 'ar';
+}
+
+export interface ClinicalConsultOutput {
+  clinicalSummary: string;
+  differentials: Array<{ condition: string; rationale: string; status: string }>;
+  supportingFeatures: string[];
+  missingInformation: string[];
+  examRecommendations: string[];
+  investigationsToConsider: string[];
+  redFlags: string[];
+  guidelineReferences: string[];
+  suggestedNextSteps: string[];
+  suppliedSummary: string;
+  inferenceNote: string;
+  verifiedEvidenceNote: string;
+  safetyNotice: string;
+  inputInsufficient: boolean;
+}
+
 export function isGeminiConfigured(): boolean {
   return Boolean(process.env.GEMINI_API_KEY?.trim());
 }
@@ -38,13 +78,19 @@ export function buildAggregateSnapshot(data: DashboardDataPayload) {
     const group =
       !raw || !Number.isFinite(n)
         ? 'Not recorded'
-        : n < 30
-          ? '18–29'
-          : n < 45
-            ? '30–44'
-            : n < 60
-              ? '45–59'
-              : '60+';
+        : n < 18
+          ? 'Under 18'
+          : n < 30
+            ? '18–29'
+            : n < 40
+              ? '30–39'
+              : n < 50
+                ? '40–49'
+                : n < 60
+                  ? '50–59'
+                  : n < 70
+                    ? '60–69'
+                    : '70+';
     ageGroupCounts[group] = (ageGroupCounts[group] || 0) + 1;
   }
   const ageGroups = Object.entries(ageGroupCounts).sort((a, b) => b[1] - a[1]);
@@ -74,15 +120,17 @@ export function buildAggregateSnapshot(data: DashboardDataPayload) {
       );
     })
     .map((r) => ({
-      caseId: String(r.Case_ID ?? ''),
-      diagnosis: String(r.Primary_Diagnosis ?? ''),
-      redFlag: String(r.Red_Flags ?? ''),
-      encounterDate: String(r.Encounter_Date ?? ''),
+      caseId: String(r.Case_ID ?? r['Patient ID'] ?? ''),
+      diagnosis: String(r.Primary_Diagnosis ?? r.Diagnosis ?? ''),
+      redFlag: String(r.Red_Flags ?? r['Red Flag Details'] ?? ''),
+      encounterDate: String(r.Encounter_Date ?? r['Visit Date'] ?? ''),
     }));
 
   return {
     totalSyntheticCases: patients.length,
     redFlagCount: redFlagCases.length,
+    doctorResponsesCount: data.doctors.length,
+    soapReportsCount: data.reports.length,
     diseaseGroupCounts: countField(patients, 'Disease_Group'),
     diagnosisCounts: countField(patients, 'Primary_Diagnosis'),
     anatomicalRegions: countField(patients, 'Anatomical_Region'),
@@ -93,18 +141,31 @@ export function buildAggregateSnapshot(data: DashboardDataPayload) {
   };
 }
 
+function resolveGeminiModel(): string {
+  const raw = process.env.GEMINI_MODEL?.trim() || '';
+  if (!raw || /^gemini-(1\.5|2\.0|2\.5)-/i.test(raw)) {
+    return 'gemini-helium';
+  }
+  return raw;
+}
+
+function supportsThinkingLevel(model: string): boolean {
+  return /^gemini-(helium|3|4)/i.test(model);
+}
+
 export async function runAggregateConsult(
   question: string,
   data: DashboardDataPayload
 ): Promise<{ answer: string; limitations: string }> {
   const ai = getGeminiClient();
-  const model = process.env.GEMINI_MODEL?.trim() || 'gemini-helium';
+  const model = resolveGeminiModel();
   const snapshot = buildAggregateSnapshot(data);
 
   const interaction = await ai.interactions.create({
     model,
     system_instruction: SYSTEM_INSTRUCTION,
     input: `Question: ${question}\n\nclinic_data_snapshot (JSON):\n${JSON.stringify(snapshot)}`,
+    ...(supportsThinkingLevel(model) ? { generation_config: { thinking_level: 'low' } } : {}),
     store: false,
     response_format: {
       type: 'text',
@@ -148,4 +209,147 @@ export async function runAggregateConsult(
       limitations: 'AI-generated aggregate summary; verify against the source spreadsheet.',
     };
   }
+}
+
+export async function runStructuredClinicalConsult(
+  input: ClinicalConsultInput
+): Promise<ClinicalConsultOutput> {
+  const ai = getGeminiClient();
+  const model = resolveGeminiModel();
+  const langLabel = input.language === 'ar' ? 'Arabic (with standard English medical terms in parentheses where helpful)' : 'English';
+
+  const casePayload = {
+    presentingComplaint: input.presentingComplaint || 'Not supplied',
+    historyOfPresentIllness: input.historyOfPresentIllness || 'Not supplied',
+    duration: input.duration || 'Not supplied',
+    painCharacteristics: input.painCharacteristics || 'Not supplied',
+    medicalHistory: input.medicalHistory || 'Not supplied',
+    physicalExam: input.physicalExam || 'Not supplied',
+    investigations: input.investigations || 'Not supplied',
+    previousTreatments: input.previousTreatments || 'Not supplied',
+    redFlagSymptoms: input.redFlagSymptoms || 'Not supplied',
+  };
+
+  const interaction = await ai.interactions.create({
+    model,
+    system_instruction: CLINICAL_CONSULT_INSTRUCTION,
+    input: `Requested output language: ${langLabel}\n\nClinician-supplied synthetic case fields (JSON):\n${JSON.stringify(casePayload)}`,
+    ...(supportsThinkingLevel(model) ? { generation_config: { thinking_level: 'low' } } : {}),
+    store: false,
+    response_format: {
+      type: 'text',
+      mime_type: 'application/json',
+      schema: {
+        type: 'object',
+        properties: {
+          inputInsufficient: {
+            type: 'boolean',
+            description: 'True if the input is nonsensical, gibberish, or too incomplete to generate safe differentials.',
+          },
+          clinicalSummary: {
+            type: 'string',
+            description: 'Concise neutral problem summary using only supplied information.',
+          },
+          differentials: {
+            type: 'array',
+            items: {
+              type: 'object',
+              properties: {
+                condition: { type: 'string' },
+                rationale: { type: 'string' },
+                status: {
+                  type: 'string',
+                  description: 'Always speculative/unconfirmed, e.g. "To consider — unconfirmed" or "Rule out urgent".',
+                },
+              },
+              required: ['condition', 'rationale', 'status'],
+            },
+          },
+          supportingFeatures: { type: 'array', items: { type: 'string' } },
+          missingInformation: { type: 'array', items: { type: 'string' } },
+          examRecommendations: { type: 'array', items: { type: 'string' } },
+          investigationsToConsider: { type: 'array', items: { type: 'string' } },
+          redFlags: { type: 'array', items: { type: 'string' } },
+          guidelineReferences: {
+            type: 'array',
+            items: { type: 'string' },
+            description: 'General society guideline names only (e.g., AAOS, NICE, ACR) without fabricated PMIDs/DOIs or unverified thresholds.',
+          },
+          suggestedNextSteps: { type: 'array', items: { type: 'string' } },
+          suppliedSummary: {
+            type: 'string',
+            description: 'Explicit statement of what was directly supplied vs absent.',
+          },
+          inferenceNote: {
+            type: 'string',
+            description: 'Explicit statement distinguishing AI clinical reasoning/inference from supplied facts.',
+          },
+          verifiedEvidenceNote: {
+            type: 'string',
+            description: 'Statement on evidence verification status (no fabricated citations; clinician must verify against primary guidelines).',
+          },
+          safetyNotice: {
+            type: 'string',
+            description: 'Non-autonomous clinical decision-support and educational disclaimer.',
+          },
+        },
+        required: [
+          'inputInsufficient',
+          'clinicalSummary',
+          'differentials',
+          'supportingFeatures',
+          'missingInformation',
+          'examRecommendations',
+          'investigationsToConsider',
+          'redFlags',
+          'guidelineReferences',
+          'suggestedNextSteps',
+          'suppliedSummary',
+          'inferenceNote',
+          'verifiedEvidenceNote',
+          'safetyNotice',
+        ],
+      },
+    },
+  });
+
+  const rawText = interaction.output_text?.trim() || '';
+  if (!rawText) {
+    throw new Error('Empty response received from Gemini clinical consultation.');
+  }
+
+  const parsed = JSON.parse(rawText) as Partial<ClinicalConsultOutput>;
+  const asArr = (val: unknown): string[] =>
+    Array.isArray(val) ? val.map((x) => String(x ?? '').trim()).filter(Boolean) : [];
+  const asDiffs = (val: unknown) =>
+    Array.isArray(val)
+      ? val
+          .map((item) => ({
+            condition: String((item as Record<string, unknown>)?.condition ?? '').trim(),
+            rationale: String((item as Record<string, unknown>)?.rationale ?? '').trim(),
+            status: String((item as Record<string, unknown>)?.status ?? 'Unconfirmed — for clinician review').trim(),
+          }))
+          .filter((d) => d.condition)
+      : [];
+
+  return {
+    inputInsufficient: Boolean(parsed.inputInsufficient),
+    clinicalSummary: String(parsed.clinicalSummary ?? '').trim() || 'No clinical summary returned.',
+    differentials: asDiffs(parsed.differentials),
+    supportingFeatures: asArr(parsed.supportingFeatures),
+    missingInformation: asArr(parsed.missingInformation),
+    examRecommendations: asArr(parsed.examRecommendations),
+    investigationsToConsider: asArr(parsed.investigationsToConsider),
+    redFlags: asArr(parsed.redFlags),
+    guidelineReferences: asArr(parsed.guidelineReferences),
+    suggestedNextSteps: asArr(parsed.suggestedNextSteps),
+    suppliedSummary: String(parsed.suppliedSummary ?? '').trim(),
+    inferenceNote: String(parsed.inferenceNote ?? '').trim(),
+    verifiedEvidenceNote:
+      String(parsed.verifiedEvidenceNote ?? '').trim() ||
+      'Verify all guideline recommendations against the official primary documents in the Clinical Guidelines module.',
+    safetyNotice:
+      String(parsed.safetyNotice ?? '').trim() ||
+      'AI-generated educational clinical support only. Not a diagnosis, triage order, or prescription. Clinician verification is mandatory.',
+  };
 }

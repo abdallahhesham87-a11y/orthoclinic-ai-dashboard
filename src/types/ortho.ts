@@ -1,10 +1,16 @@
 export type DashboardView =
   | 'overview'
-  | 'phase1'
-  | 'operations'
+  | 'patients'
   | 'reports'
-  | 'traceability'
-  | 'library';
+  | 'consultation'
+  | 'intake'
+  | 'scheduling'
+  | 'followups'
+  | 'guidelines'
+  | 'prompts'
+  | 'analytics'
+  | 'library'
+  | 'settings';
 
 export type DiseaseGroup =
   | 'Low back pain / sciatica / neck pain'

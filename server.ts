@@ -2,7 +2,11 @@ import 'dotenv/config';
 import express, { type Request, type Response } from 'express';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { isGeminiConfigured, runAggregateConsult } from './server/gemini.ts';
+import {
+  isGeminiConfigured,
+  runAggregateConsult,
+  runStructuredClinicalConsult,
+} from './server/gemini.ts';
 import {
   CASES_TAB,
   fetchDashboardData,
@@ -129,6 +133,52 @@ async function startServer() {
       }
       console.error('/api/consult error:', err instanceof Error ? err.message : err);
       return res.status(502).json({ error: 'The AI consultation could not be completed.' });
+    }
+  });
+
+  app.post('/api/clinical-consult', async (req: Request, res: Response) => {
+    const clientIp = req.ip || req.socket.remoteAddress || 'unknown';
+    if (isConsultRateLimited(clientIp)) {
+      return res.status(429).json({
+        error: 'Rate limit exceeded. Please wait a minute before running another consultation.',
+      });
+    }
+
+    const strField = (key: string, maxLen = 2000): string => {
+      const v = req.body?.[key];
+      return typeof v === 'string' ? v.trim().slice(0, maxLen) : '';
+    };
+
+    const presentingComplaint = strField('presentingComplaint', 1000);
+    if (presentingComplaint.length < 3) {
+      return res.status(400).json({
+        error: 'Please enter a presenting complaint (at least 3 characters).',
+      });
+    }
+
+    if (!isGeminiConfigured()) {
+      return res.status(503).json({
+        error: 'GEMINI_API_KEY is not configured on the server. Add it in Secrets to enable AI clinical consultation.',
+      });
+    }
+
+    try {
+      const result = await runStructuredClinicalConsult({
+        presentingComplaint,
+        historyOfPresentIllness: strField('historyOfPresentIllness', 3000),
+        duration: strField('duration', 300),
+        painCharacteristics: strField('painCharacteristics', 1000),
+        medicalHistory: strField('medicalHistory', 1500),
+        physicalExam: strField('physicalExam', 2000),
+        investigations: strField('investigations', 1500),
+        previousTreatments: strField('previousTreatments', 1500),
+        redFlagSymptoms: strField('redFlagSymptoms', 1500),
+        language: req.body?.language === 'ar' ? 'ar' : 'en',
+      });
+      return res.json(result);
+    } catch (err) {
+      console.error('/api/clinical-consult error:', err instanceof Error ? err.message : err);
+      return res.status(502).json({ error: 'The structured clinical consultation could not be completed.' });
     }
   });
 

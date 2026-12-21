@@ -1,10 +1,19 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { AnalyticsView } from './components/AnalyticsView';
+import { AppShell, type AppNotification, type SearchHit } from './components/AppShell';
+import { ConsultationView } from './components/ConsultationView';
+import { FollowupsView } from './components/FollowupsView';
+import { GuidelinesView } from './components/GuidelinesView';
 import { LibraryView } from './components/LibraryView';
-import { OperationsView } from './components/OperationsView';
 import { OverviewView } from './components/OverviewView';
+import { PatientsView } from './components/PatientsView';
 import { Phase1LibraryView } from './components/Phase1LibraryView';
+import { PromptsView } from './components/PromptsView';
 import { ReportsView } from './components/ReportsView';
-import { TraceabilityView } from './components/TraceabilityView';
+import { SchedulingView } from './components/SchedulingView';
+import { SettingsView } from './components/SettingsView';
+import { LanguageProvider, useLanguage } from './context/LanguageContext';
+import { WorkspaceProvider, useWorkspace } from './context/WorkspaceContext';
 import {
   fetchDashboardData,
   fetchSheetMeta,
@@ -14,64 +23,42 @@ import {
   type SheetRow,
 } from './lib/api';
 import type { DashboardView } from './types/ortho';
+import { clean } from './utils/formatters';
 
 const THEME_STORAGE_KEY = 'orthoclinic_theme_v1';
 const DEFAULT_CASES_TAB = 'orthopedic_clinic_43_redflags';
 
 const VALID_VIEWS: DashboardView[] = [
   'overview',
-  'phase1',
-  'operations',
+  'patients',
   'reports',
-  'traceability',
+  'consultation',
+  'intake',
+  'scheduling',
+  'followups',
+  'guidelines',
+  'prompts',
+  'analytics',
   'library',
+  'settings',
 ];
 
-const VIEW_META: Record<DashboardView, { title: string; subtitle: string }> = {
-  overview: {
-    title: 'Clinic overview',
-    subtitle:
-      'Live orthopaedic patient analytics, red-flag queue, and aggregate clinical consultation.',
-  },
-  phase1: {
-    title: 'Phase 1 · Clinical knowledge library',
-    subtitle:
-      'Doctor-facing evidence summaries, structured intake templates, and linked registers.',
-  },
-  operations: {
-    title: 'KPIs & clinical workflows',
-    subtitle:
-      'Live KPI definitions, patient-to-clinician pathway steps, and automation references.',
-  },
-  reports: {
-    title: 'Clinical report workspace',
-    subtitle: 'A concise, readable view of AI-assisted documentation for clinician verification.',
-  },
-  traceability: {
-    title: 'Phase 1 assessment traceability',
-    subtitle: 'Recorded user-reviewed Phase 1 prompt outcomes, score limits, and evidence links.',
-  },
-  library: {
-    title: 'Project data library',
-    subtitle: 'Live Google Sheets worksheets refreshed directly with the dashboard.',
-  },
+const LEGACY_VIEW_MAP: Record<string, DashboardView> = {
+  phase1: 'intake',
+  operations: 'analytics',
+  traceability: 'library',
 };
 
-const NAV_ITEMS: { id: DashboardView; label: string }[] = [
-  { id: 'overview', label: 'Overview' },
-  { id: 'phase1', label: 'Phase 1 library' },
-  { id: 'operations', label: 'KPIs & workflows' },
-  { id: 'reports', label: 'Doctor reports' },
-  { id: 'traceability', label: 'Phase 1 assessment' },
-  { id: 'library', label: 'Project data' },
-];
+function resolveViewParam(raw: string | null): DashboardView {
+  if (!raw) return 'overview';
+  if (VALID_VIEWS.includes(raw as DashboardView)) return raw as DashboardView;
+  if (raw in LEGACY_VIEW_MAP) return LEGACY_VIEW_MAP[raw];
+  return 'overview';
+}
 
 function getInitialView(): DashboardView {
   if (typeof window === 'undefined') return 'overview';
-  const param = new URLSearchParams(window.location.search).get('view');
-  return param && VALID_VIEWS.includes(param as DashboardView)
-    ? (param as DashboardView)
-    : 'overview';
+  return resolveViewParam(new URLSearchParams(window.location.search).get('view'));
 }
 
 function getInitialReportId(): string {
@@ -79,20 +66,26 @@ function getInitialReportId(): string {
   return new URLSearchParams(window.location.search).get('report') ?? '';
 }
 
-function formatSyncTime(iso: string | undefined): string {
-  if (!iso) return '—';
-  const parsed = new Date(iso);
-  return Number.isNaN(parsed.getTime()) ? iso : parsed.toLocaleString();
+function getInitialCaseId(): string {
+  if (typeof window === 'undefined') return '';
+  return new URLSearchParams(window.location.search).get('case') ?? '';
 }
 
-export default function App() {
+function OrthoClinicInner() {
+  const { isAr, t } = useLanguage();
+  const { followUps, readNotificationIds, notifPrefs, markNotificationRead, markAllNotificationsRead } =
+    useWorkspace();
+
   const [view, setViewState] = useState<DashboardView>(getInitialView);
   const [reportId, setReportIdState] = useState<string>(getInitialReportId);
+  const [selectedPatientId, setSelectedPatientId] = useState<string>(getInitialCaseId);
   const [theme, setTheme] = useState<'light' | 'dark'>(() => {
     try {
-      return window.localStorage.getItem(THEME_STORAGE_KEY) === 'dark' ? 'dark' : 'light';
+      const saved = window.localStorage.getItem(THEME_STORAGE_KEY);
+      // Default to dark navy/teal brand identity when unset
+      return saved === 'light' ? 'light' : 'dark';
     } catch {
-      return 'light';
+      return 'dark';
     }
   });
 
@@ -111,35 +104,34 @@ export default function App() {
     }
   }, [theme]);
 
-  // Sync URL back/forward navigation with state
   useEffect(() => {
     const handlePopState = () => {
       setViewState(getInitialView());
       setReportIdState(getInitialReportId());
+      setSelectedPatientId(getInitialCaseId());
     };
     window.addEventListener('popstate', handlePopState);
     return () => window.removeEventListener('popstate', handlePopState);
   }, []);
 
-  const syncUrl = useCallback((nextView: DashboardView, nextReportId: string, push: boolean) => {
-    try {
-      const params = new URLSearchParams(window.location.search);
-      params.set('view', nextView);
-      if (nextView === 'reports' && nextReportId) {
-        params.set('report', nextReportId);
-      } else {
-        params.delete('report');
+  const syncUrl = useCallback(
+    (nextView: DashboardView, nextReportId: string, nextCaseId: string, push: boolean) => {
+      try {
+        const params = new URLSearchParams(window.location.search);
+        params.set('view', nextView);
+        if (nextView === 'reports' && nextReportId) params.set('report', nextReportId);
+        else params.delete('report');
+        if (nextView === 'patients' && nextCaseId) params.set('case', nextCaseId);
+        else params.delete('case');
+        const nextUrl = `${window.location.pathname}?${params.toString()}`;
+        if (push) window.history.pushState({}, '', nextUrl);
+        else window.history.replaceState({}, '', nextUrl);
+      } catch {
+        // Ignore history restrictions
       }
-      const nextUrl = `${window.location.pathname}?${params.toString()}`;
-      if (push) {
-        window.history.pushState({}, '', nextUrl);
-      } else {
-        window.history.replaceState({}, '', nextUrl);
-      }
-    } catch {
-      // Ignore history API restrictions
-    }
-  }, []);
+    },
+    []
+  );
 
   const loadData = useCallback(async (refresh = false) => {
     setLoading(true);
@@ -152,20 +144,17 @@ export default function App() {
 
       if (dataResult.status === 'rejected') {
         setConnected(false);
-        const message =
+        setError(
           dataResult.reason instanceof Error
             ? dataResult.reason.message
-            : 'Could not load live Google Sheets data.';
-        setError(message);
+            : 'Could not load live Google Sheets data.'
+        );
         return;
       }
 
       setClinicData(dataResult.value);
       setConnected(true);
-
-      if (metaResult.status === 'fulfilled') {
-        setSheetMeta(metaResult.value);
-      }
+      if (metaResult.status === 'fulfilled') setSheetMeta(metaResult.value);
     } finally {
       setLoading(false);
     }
@@ -184,206 +173,317 @@ export default function App() {
     await loadData(true);
   };
 
-  const setView = (next: DashboardView, clearReport = true) => {
-    const nextReport = clearReport ? '' : reportId;
+  const navigate = (next: DashboardView) => {
     setViewState(next);
-    if (clearReport) setReportIdState('');
-    syncUrl(next, nextReport, true);
+    if (next !== 'reports') setReportIdState('');
+    syncUrl(next, next === 'reports' ? reportId : '', next === 'patients' ? selectedPatientId : '', true);
   };
 
   const selectReport = (id: string) => {
     setReportIdState(id);
-    syncUrl('reports', id, false);
+    syncUrl('reports', id, '', false);
   };
 
   const openReport = (id: string) => {
     setReportIdState(id);
     setViewState('reports');
-    syncUrl('reports', id, true);
+    syncUrl('reports', id, '', true);
   };
 
-  const meta = VIEW_META[view];
   const gids = sheetMeta?.gids ?? {};
   const casesTab = sheetMeta?.casesTab || DEFAULT_CASES_TAB;
 
+  // Live derived notifications (zero fake alerts)
+  const notifications = useMemo<AppNotification[]>(() => {
+    const items: AppNotification[] = [];
+    if (!clinicData) return items;
+
+    if (notifPrefs.systemAlerts && clinicData.casesWarning) {
+      items.push({
+        id: 'sys-cases-warning',
+        type: 'system',
+        title: isAr ? 'تعذّر قراءة قاعدة الحالات' : 'Cases workbook unreachable',
+        detail: clinicData.casesWarning,
+        actionView: 'settings',
+      });
+    }
+
+    if (notifPrefs.pendingReviews) {
+      clinicData.reports.forEach((r) => {
+        const st = String(r.Review_Status ?? '').toLowerCase();
+        if (!st.includes('signed') && !st.includes('reviewed')) {
+          items.push({
+            id: `rev-${clean(r.Report_ID, String(r._row))}`,
+            type: 'review',
+            title: isAr ? `تقرير SOAP بانتظار المراجعة: ${clean(r.Case_ID)}` : `Pending SOAP review: ${clean(r.Case_ID)}`,
+            detail: `${clean(r.Report_ID)} · ${clean(r.Generated_At)}`,
+            actionView: 'reports',
+            reportId: clean(r.Report_ID),
+          });
+        }
+      });
+    }
+
+    if (notifPrefs.redFlags) {
+      clinicData.patients
+        .filter((p) => {
+          const st = String(p['Red Flag Status'] ?? p.Red_Flag_Status ?? '').toLowerCase();
+          return st.includes('yes') || st.includes('flag') || st.includes('urgent');
+        })
+        .slice(0, 5)
+        .forEach((p) => {
+          const pid = clean(p['Patient ID'] || p.Case_ID, String(p._row));
+          items.push({
+            id: `rf-${pid}`,
+            type: 'red-flag',
+            title: isAr ? `علامة حمراء: ${pid}` : `Red flag flagged: ${pid}`,
+            detail: clean(p.Diagnosis || p.Primary_Diagnosis, 'Review red-flag details'),
+            actionView: 'patients',
+          });
+        });
+    }
+
+    if (notifPrefs.followUps) {
+      const today = new Date().toISOString().slice(0, 10);
+      followUps
+        .filter((f) => (f.status === 'Pending' && f.dueDate < today) || f.status === 'Missed')
+        .forEach((f) => {
+          items.push({
+            id: `fu-${f.id}`,
+            type: 'followup',
+            title: isAr ? `متابعة متأخرة: ${f.caseId}` : `Overdue follow-up: ${f.caseId}`,
+            detail: `${f.patientName} · ${f.dueDate}`,
+            actionView: 'followups',
+          });
+        });
+    }
+
+    return items;
+  }, [clinicData, followUps, notifPrefs, isAr]);
+
+  // Global cross-module search index
+  const searchHits = useMemo<SearchHit[]>(() => {
+    if (!clinicData) return [];
+    const hits: SearchHit[] = [];
+
+    clinicData.patients.forEach((p) => {
+      const pid = clean(p['Patient ID'] || p.Case_ID, '');
+      if (pid) {
+        hits.push({
+          id: `pat-${pid}-${p._row}`,
+          group: 'patient',
+          title: pid,
+          subtitle: `${clean(p.Diagnosis || p.Primary_Diagnosis)} · ${clean(p.Anatomical_Region)}`,
+          view: 'patients',
+          patientId: pid,
+        });
+      }
+    });
+
+    clinicData.reports.forEach((r) => {
+      const rid = clean(r.Report_ID, '');
+      if (rid) {
+        hits.push({
+          id: `rep-${rid}`,
+          group: 'report',
+          title: `${rid} (${clean(r.Case_ID)})`,
+          subtitle: clean(r.Review_Status, 'SOAP Draft'),
+          view: 'reports',
+          reportId: rid,
+        });
+      }
+    });
+
+    (clinicData.projectTables.Clinical_Pathways ?? []).forEach((row) => {
+      const title = clean(row.Pathway_Title || row.Disease_Group, '');
+      if (title) {
+        hits.push({
+          id: `gl-${row._row}`,
+          group: 'guideline',
+          title,
+          subtitle: clean(row.Primary_References, 'Clinical Pathway'),
+          view: 'guidelines',
+        });
+      }
+    });
+
+    (clinicData.projectTables.Phase1_Prompt_Library ?? []).forEach((row) => {
+      const pid = clean(row.Prompt_ID, `Prompt ${row._row}`);
+      hits.push({
+        id: `pr-${row._row}`,
+        group: 'prompt',
+        title: pid,
+        subtitle: clean(row.Prompt_Text || row.Category, 'Phase 1 Prompt'),
+        view: 'prompts',
+      });
+    });
+
+    return hits;
+  }, [clinicData]);
+
+  const handleSelectSearchHit = (hit: SearchHit) => {
+    if (hit.reportId) {
+      openReport(hit.reportId);
+      return;
+    }
+    if (hit.patientId) {
+      setSelectedPatientId(hit.patientId);
+      setViewState('patients');
+      syncUrl('patients', '', hit.patientId, true);
+      return;
+    }
+    navigate(hit.view);
+  };
+
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-900 transition-colors dark:bg-slate-900 dark:text-slate-100">
-      <header className="border-b border-slate-200 bg-white dark:border-slate-700 dark:bg-slate-950">
-        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-5 px-6 py-4">
-          <div className="flex min-w-0 items-center gap-4">
-            <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-slate-900 text-sm font-bold tracking-wide text-white dark:bg-teal-800">
-              OC
-            </div>
-            <div className="min-w-0">
-              <h1 className="text-lg font-bold tracking-tight text-slate-900 dark:text-white">
-                OrthoClinic <span className="text-teal-700 dark:text-teal-300">AI</span>
-              </h1>
-              <p className="text-xs text-slate-500 dark:text-slate-400">
-                Orthopaedic clinical intelligence
-              </p>
-            </div>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2.5">
-            <button
-              type="button"
-              onClick={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
-              aria-label={`Switch to ${theme === 'dark' ? 'light' : 'dark'} mode`}
-              className="rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 transition hover:border-teal-500 hover:text-teal-700 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-200"
-            >
-              {theme === 'dark' ? '☀ Light mode' : '☾ Dark mode'}
-            </button>
-
-            <span
-              className={
-                connected
-                  ? 'rounded-full border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-[10px] font-bold tracking-wide text-emerald-800 dark:border-emerald-900 dark:bg-emerald-950/40 dark:text-emerald-200'
-                  : 'rounded-full border border-amber-200 bg-amber-50 px-3 py-1.5 text-[10px] font-bold tracking-wide text-amber-800 dark:border-amber-900 dark:bg-amber-950/40 dark:text-amber-200'
-              }
-            >
-              {connected ? 'CONNECTED' : 'OFFLINE'}
-            </span>
-
-            <div className="hidden min-w-0 sm:block">
-              <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
-                Last updated
-              </div>
-              <div className="text-xs text-slate-600 tabular-nums dark:text-slate-300">
-                {formatSyncTime(clinicData?.syncedAt)}
-              </div>
-            </div>
-
-            <button
-              type="button"
-              onClick={() => void loadData(true)}
-              disabled={loading}
-              className="rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 transition hover:border-teal-500 hover:text-teal-700 disabled:opacity-50 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-200"
-            >
-              {loading ? 'Updating…' : 'Refresh data'}
-            </button>
-          </div>
+    <AppShell
+      view={view}
+      onSelectView={navigate}
+      theme={theme}
+      onToggleTheme={() => setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'))}
+      connected={connected}
+      loading={loading}
+      syncedAt={clinicData?.syncedAt}
+      onRefresh={() => void loadData(true)}
+      notifications={notifications}
+      readNotificationIds={readNotificationIds}
+      onMarkRead={markNotificationRead}
+      onMarkAllRead={markAllNotificationsRead}
+      searchHits={searchHits}
+      onSelectSearchHit={handleSelectSearchHit}
+    >
+      {loading && !clinicData && !error && (
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          {[1, 2, 3, 4, 5, 6, 7, 8].map((n) => (
+            <div
+              key={n}
+              className="h-28 animate-pulse rounded-2xl bg-slate-200 dark:bg-slate-800/80"
+            />
+          ))}
         </div>
-      </header>
+      )}
 
-      <main className="mx-auto max-w-7xl space-y-6 px-6 py-6">
-        <div className="flex flex-wrap items-end justify-between gap-4">
-          <div className="max-w-2xl">
-            <div className="text-[10px] font-bold uppercase tracking-[.18em] text-teal-700 dark:text-teal-300">
-              ORTHOPAEDIC SERVICE
-            </div>
-            <h2 className="mt-1.5 text-2xl font-bold tracking-tight text-slate-900 dark:text-white">
-              {meta.title}
-            </h2>
-            <p className="mt-1 text-sm leading-6 text-slate-500 dark:text-slate-400">
-              {meta.subtitle}
-            </p>
-          </div>
-
-          <nav
-            aria-label="Primary dashboard navigation"
-            className="flex flex-wrap rounded-xl border border-slate-200 bg-white p-1 dark:border-slate-700 dark:bg-slate-800"
+      {error && (
+        <div
+          role="alert"
+          className="rounded-2xl border border-rose-200 bg-rose-50 p-4 text-sm leading-6 text-rose-800 dark:border-rose-900 dark:bg-rose-950/30 dark:text-rose-200"
+        >
+          <b>{isAr ? 'تعذّر الاتصال بالبيانات.' : 'Data connection unavailable.'}</b> {error}{' '}
+          <button
+            type="button"
+            onClick={() => void loadData(true)}
+            className="ms-2 font-semibold underline"
           >
-            {NAV_ITEMS.map((item) => (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => setView(item.id, item.id !== 'reports')}
-                className={`rounded-lg px-3.5 py-2 text-xs font-semibold transition ${
-                  view === item.id
-                    ? 'bg-slate-900 text-white dark:bg-teal-800'
-                    : 'text-slate-600 hover:bg-slate-50 dark:text-slate-300 dark:hover:bg-slate-700'
-                }`}
-              >
-                {item.label}
-              </button>
-            ))}
-          </nav>
+            {t.common.retry}
+          </button>
         </div>
+      )}
 
-        {loading && !clinicData && !error && (
-          <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-            {[1, 2, 3, 4].map((n) => (
-              <div
-                key={n}
-                className="h-32 animate-pulse rounded-2xl bg-slate-200 dark:bg-slate-800"
-              />
-            ))}
-          </div>
-        )}
+      {!error && clinicData && view === 'overview' && (
+        <OverviewView
+          patients={clinicData.patients}
+          casesTab={casesTab}
+          casesWarning={clinicData.casesWarning}
+          doctorsCount={clinicData.doctors.length}
+          reports={clinicData.reports}
+          syncedAt={clinicData.syncedAt}
+          onOpenReport={openReport}
+          onNavigate={navigate}
+        />
+      )}
 
-        {error && (
-          <div
-            role="alert"
-            className="rounded-xl border border-rose-200 bg-rose-50 p-4 text-sm leading-6 text-rose-800 dark:border-rose-900 dark:bg-rose-950/30 dark:text-rose-200"
-          >
-            <b>Data connection unavailable.</b> {error}{' '}
-            <button
-              type="button"
-              onClick={() => void loadData(true)}
-              className="ml-2 font-semibold underline"
-            >
-              Try again
-            </button>
-          </div>
-        )}
+      {!error && clinicData && view === 'patients' && (
+        <PatientsView
+          patients={clinicData.patients}
+          doctors={clinicData.doctors}
+          reports={clinicData.reports}
+          casesWarning={clinicData.casesWarning}
+          initialPatientId={selectedPatientId}
+          onOpenReport={openReport}
+          onGoToScheduling={() => navigate('scheduling')}
+          onGoToFollowups={() => navigate('followups')}
+        />
+      )}
 
-        {!error && clinicData && view === 'overview' && (
-          <OverviewView
-            patients={clinicData.patients}
-            casesTab={casesTab}
-            casesWarning={clinicData.casesWarning}
-            doctorsCount={clinicData.doctors.length}
-            reports={clinicData.reports}
-            syncedAt={clinicData.syncedAt}
-            onOpenReport={openReport}
-          />
-        )}
+      {!error && clinicData && view === 'reports' && (
+        <ReportsView
+          reports={clinicData.reports}
+          selectedReportId={reportId}
+          onSelectReport={selectReport}
+          onSubmitDemoReview={handleSubmitDemoReview}
+        />
+      )}
 
-        {!error && clinicData && view === 'phase1' && (
-          <Phase1LibraryView
-            gids={gids}
-            patients={clinicData.patients}
-            patientsCount={clinicData.patients.length}
-            casesTab={casesTab}
-            doctorsCount={clinicData.doctors.length}
-            onOpenTraceability={() => setView('traceability')}
-          />
-        )}
+      {!error && view === 'consultation' && <ConsultationView />}
 
-        {!error && clinicData && view === 'operations' && (
-          <OperationsView kpis={clinicData.kpis} gids={gids} />
-        )}
+      {!error && clinicData && view === 'intake' && (
+        <Phase1LibraryView
+          gids={gids}
+          patients={clinicData.patients}
+          patientsCount={clinicData.patients.length}
+          casesTab={casesTab}
+          doctorsCount={clinicData.doctors.length}
+          onOpenTraceability={() => navigate('library')}
+        />
+      )}
 
-        {!error && clinicData && view === 'reports' && (
-          <ReportsView
-            reports={clinicData.reports}
-            selectedReportId={reportId}
-            onSelectReport={selectReport}
-            onSubmitDemoReview={handleSubmitDemoReview}
-          />
-        )}
+      {!error && clinicData && view === 'scheduling' && (
+        <SchedulingView patients={clinicData.patients} />
+      )}
 
-        {!error && clinicData && view === 'traceability' && (
-          <TraceabilityView
-            gids={gids}
-            traceabilityRows={clinicData.projectTables.Phase1_Traceability ?? []}
-          />
-        )}
+      {!error && clinicData && view === 'followups' && (
+        <FollowupsView
+          patients={clinicData.patients}
+          onGoToScheduling={() => navigate('scheduling')}
+        />
+      )}
 
-        {!error && clinicData && view === 'library' && (
-          <LibraryView
-            patients={clinicData.patients}
-            casesTab={casesTab}
-            projectTables={clinicData.projectTables}
-            gids={gids}
-          />
-        )}
+      {!error && clinicData && view === 'guidelines' && (
+        <GuidelinesView projectTables={clinicData.projectTables} gids={gids} />
+      )}
 
-        <footer className="flex flex-wrap justify-between gap-3 border-t border-slate-200 pt-5 text-[10px] text-slate-400 dark:border-slate-700">
-          <span>ORTHOCLINIC AI · ACADEMIC PROTOTYPE</span>
-          <span>Doctor verification required · No autonomous diagnosis or prescribing</span>
-        </footer>
-      </main>
-    </div>
+      {!error && clinicData && view === 'prompts' && (
+        <PromptsView projectTables={clinicData.projectTables} gids={gids} />
+      )}
+
+      {!error && clinicData && view === 'analytics' && (
+        <AnalyticsView
+          patients={clinicData.patients}
+          doctors={clinicData.doctors}
+          reports={clinicData.reports}
+          casesWarning={clinicData.casesWarning}
+        />
+      )}
+
+      {!error && clinicData && view === 'library' && (
+        <LibraryView
+          patients={clinicData.patients}
+          doctors={clinicData.doctors}
+          reports={clinicData.reports}
+          casesTab={casesTab}
+          projectTables={clinicData.projectTables}
+          gids={gids}
+          onOpenPrompts={() => navigate('prompts')}
+        />
+      )}
+
+      {view === 'settings' && (
+        <SettingsView
+          theme={theme}
+          onToggleTheme={() => setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'))}
+          casesWarning={clinicData?.casesWarning}
+        />
+      )}
+    </AppShell>
+  );
+}
+
+export default function App() {
+  return (
+    <LanguageProvider>
+      <WorkspaceProvider>
+        <OrthoClinicInner />
+      </WorkspaceProvider>
+    </LanguageProvider>
   );
 }
