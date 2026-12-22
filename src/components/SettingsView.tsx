@@ -1,7 +1,9 @@
 import { useEffect, useState } from 'react';
-import { CheckCircle2, Globe, Moon, ShieldAlert, Sun, Trash2, XCircle } from 'lucide-react';
+import { CheckCircle2, Globe, Moon, ShieldAlert, Stethoscope, Sun, Trash2, XCircle } from 'lucide-react';
+import { useClinic } from '../context/ClinicContext';
 import { useLanguage } from '../context/LanguageContext';
 import { useWorkspace } from '../context/WorkspaceContext';
+import type { ClinicSpecialty } from '../types/clinic';
 import { fetchHealth, type HealthStatus } from '../lib/api';
 import { DEPLOYMENT_BLOCKERS } from '../data/registers';
 import { escapeHtml } from '../utils/print';
@@ -12,6 +14,7 @@ interface SettingsViewProps {
   theme: 'light' | 'dark';
   onToggleTheme: () => void;
   casesWarning?: string;
+  onOpenTerms?: () => void;
 }
 
 const TOOL_JUSTIFICATION_ROWS = [
@@ -59,9 +62,18 @@ const TOOL_JUSTIFICATION_ROWS = [
   },
 ] as const;
 
-export function SettingsView({ theme, onToggleTheme, casesWarning }: SettingsViewProps) {
+export function SettingsView({ theme, onToggleTheme, casesWarning, onOpenTerms }: SettingsViewProps) {
   const { lang, isAr, setLang } = useLanguage();
   const { notifPrefs, updateNotifPrefs, clearLocalWorkspace } = useWorkspace();
+  const {
+    profile,
+    updateProfile,
+    ramadanMode,
+    setRamadanMode,
+    specialty,
+    setSpecialty,
+    resetClinicDemoData,
+  } = useClinic();
   const [health, setHealth] = useState<HealthStatus | null>(null);
   const [healthErr, setHealthErr] = useState('');
   const [clearedMsg, setClearedMsg] = useState(false);
@@ -94,6 +106,238 @@ export function SettingsView({ theme, onToggleTheme, casesWarning }: SettingsVie
 
   return (
     <div className="space-y-5">
+      {/* Ramadan Mode & Specialty Modes */}
+      <div className="grid gap-5 lg:grid-cols-2">
+        <Panel
+          title={isAr ? 'وضع رمضان وساعات العمل' : 'Ramadan Mode'}
+          sub={isAr ? 'جدول مواعيد رمضان وإرشادات التوقيت الاستشارية' : 'Adjusts clinic hours & shows advisory fasting notes'}
+          action={
+            <button
+              type="button"
+              onClick={() => setRamadanMode(!ramadanMode)}
+              className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-bold transition ${
+                ramadanMode
+                  ? 'bg-indigo-600 text-white hover:bg-indigo-700'
+                  : 'border border-slate-300 text-slate-700 hover:border-indigo-500 dark:border-slate-600 dark:text-slate-200'
+              }`}
+            >
+              <Moon className="h-3.5 w-3.5" />
+              {ramadanMode ? (isAr ? 'نشط' : 'ON') : (isAr ? 'تفعيل' : 'Enable')}
+            </button>
+          }
+        >
+          <div className="space-y-3 text-xs">
+            <label className="block space-y-1">
+              <span className="font-semibold text-slate-700 dark:text-slate-300">
+                {isAr ? 'مواعيد العيادة العادية' : 'Regular Clinic Hours'}
+              </span>
+              <input
+                value={profile.regularHours}
+                onChange={(e) => updateProfile({ regularHours: e.target.value })}
+                className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 outline-none focus:border-teal-500 dark:border-slate-700 dark:bg-slate-900"
+              />
+            </label>
+            <label className="block space-y-1">
+              <span className="font-semibold text-indigo-800 dark:text-indigo-300">
+                {isAr ? 'مواعيد العيادة في رمضان' : 'Ramadan Clinic Hours'}
+              </span>
+              <input
+                value={profile.ramadanHours}
+                onChange={(e) => updateProfile({ ramadanHours: e.target.value })}
+                className="w-full rounded-xl border border-indigo-200 bg-indigo-50/40 px-3 py-2 outline-none focus:border-indigo-500 dark:border-indigo-900 dark:bg-indigo-950/30"
+              />
+            </label>
+            <label className="block space-y-1">
+              <span className="font-semibold text-slate-700 dark:text-slate-300">
+                {isAr ? 'ملاحظة سير عمل رمضان' : 'Ramadan Workflow Note'}
+              </span>
+              <textarea
+                rows={2}
+                value={profile.ramadanWorkflowNote}
+                onChange={(e) => updateProfile({ ramadanWorkflowNote: e.target.value })}
+                className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 outline-none focus:border-teal-500 dark:border-slate-700 dark:bg-slate-900"
+              />
+            </label>
+            <p className="rounded-xl border border-amber-200 bg-amber-50/70 p-2.5 text-[11px] leading-5 text-amber-900 dark:border-amber-900/70 dark:bg-amber-950/30 dark:text-amber-200">
+              {isAr
+                ? 'لا يقوم النظام بتغيير أي جرعة أو تكرار أو مسار تلقائيًا. تختلف التوجيهات الطبية والدينية للصيام من مريض لآخر ويجب مناقشتها مع الطبيب والمختصين.'
+                : 'Never auto-changes dose, frequency, route, or duration. Medical and religious fasting guidance varies by individual and must be discussed with qualified professionals.'}
+            </p>
+          </div>
+        </Panel>
+
+        <Panel
+          title={isAr ? 'وضع التخصص السريري' : 'Specialty-Specific Mode'}
+          sub={isAr ? 'يفعّل قوالب وحقول التخصص في الاستشارة والمرضى' : 'Activates modular workflows across Consultation & Patients'}
+        >
+          <div className="grid gap-2.5 text-xs">
+            {(
+              [
+                {
+                  id: 'orthopedics',
+                  name: isAr ? 'جراحة العظام' : 'Orthopedics',
+                  desc: isAr
+                    ? 'متابعة الكسور، ما بعد العمليات، التأهيل، مدى الحركة (ROM)، والتصوير الطبي.'
+                    : 'Fracture & post-op follow-up, rehab tracking, ROM measurements, imaging timeline.',
+                },
+                {
+                  id: 'ophthalmology',
+                  name: isAr ? 'طب وجراحة العيون' : 'Ophthalmology',
+                  desc: isAr
+                    ? 'جداول قطرات العين، حدة الإبصار (VA)، ضغط العين (IOP)، وملاحظات الصيام.'
+                    : 'Eye-drop schedules, visual acuity (OD/OS), intraocular pressure (IOP), Ramadan timing.',
+                },
+                {
+                  id: 'dermatology',
+                  name: isAr ? 'الأمراض الجلدية' : 'Dermatology',
+                  desc: isAr
+                    ? 'خطط العلاج الموضعي، توثيق الموافقة على الصور، وتذكير المتابعة.'
+                    : 'Topical regimens, before/after photo consent tracking, follow-up reminders.',
+                },
+              ] as Array<{ id: ClinicSpecialty; name: string; desc: string }>
+            ).map((sp) => (
+              <button
+                key={sp.id}
+                type="button"
+                onClick={() => setSpecialty(sp.id)}
+                className={`flex items-start gap-3 rounded-xl border p-3.5 text-start transition ${
+                  specialty === sp.id
+                    ? 'border-teal-600 bg-teal-50/70 dark:border-teal-500 dark:bg-teal-950/35'
+                    : 'border-slate-200 bg-white hover:border-teal-400 dark:border-slate-800 dark:bg-slate-900/50'
+                }`}
+              >
+                <Stethoscope
+                  className={`mt-0.5 h-4 w-4 shrink-0 ${
+                    specialty === sp.id ? 'text-teal-600 dark:text-teal-400' : 'text-slate-400'
+                  }`}
+                />
+                <div>
+                  <div className="font-bold text-slate-900 dark:text-white">{sp.name}</div>
+                  <div className="mt-0.5 text-[11px] leading-4 text-slate-500 dark:text-slate-400">
+                    {sp.desc}
+                  </div>
+                </div>
+              </button>
+            ))}
+          </div>
+        </Panel>
+      </div>
+
+      {/* Clinic & Physician Header Profile (for A4 Prescription) */}
+      <Panel
+        title={isAr ? 'بيانات العيادة والطبيب (لترويسة الروشتة)' : 'Clinic & Physician Profile (Prescription Header)'}
+        sub={isAr ? 'لا يتم اختلاق رقم قيد أو توقيع أو ختم — اتركها فارغة أو أدخل بياناتك الحقيقية' : 'No registration number, stamp, or signature is ever fabricated'}
+        action={
+          <button
+            type="button"
+            onClick={() => resetClinicDemoData()}
+            className="rounded-xl border border-slate-300 px-2.5 py-1 text-[11px] font-semibold text-slate-600 hover:border-rose-400 hover:text-rose-700 dark:border-slate-700 dark:text-slate-300"
+          >
+            {isAr ? 'إعادة ضبط بيانات العيادة' : 'Reset clinic demo'}
+          </button>
+        }
+      >
+        <div className="grid gap-3 text-xs sm:grid-cols-2 lg:grid-cols-3">
+          <label className="space-y-1">
+            <span className="font-semibold">Clinic Name (EN)</span>
+            <input
+              value={profile.clinicNameEn}
+              onChange={(e) => updateProfile({ clinicNameEn: e.target.value })}
+              className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 outline-none focus:border-teal-500 dark:border-slate-700 dark:bg-slate-900"
+            />
+          </label>
+          <label className="space-y-1">
+            <span className="font-semibold">اسم العيادة (عربي)</span>
+            <input
+              dir="rtl"
+              value={profile.clinicNameAr}
+              onChange={(e) => updateProfile({ clinicNameAr: e.target.value })}
+              className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 outline-none focus:border-teal-500 dark:border-slate-700 dark:bg-slate-900"
+            />
+          </label>
+          <label className="space-y-1">
+            <span className="font-semibold">Physician Name (EN)</span>
+            <input
+              value={profile.physicianNameEn}
+              onChange={(e) => updateProfile({ physicianNameEn: e.target.value })}
+              className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 outline-none focus:border-teal-500 dark:border-slate-700 dark:bg-slate-900"
+            />
+          </label>
+          <label className="space-y-1">
+            <span className="font-semibold">اسم الطبيب (عربي)</span>
+            <input
+              dir="rtl"
+              value={profile.physicianNameAr}
+              onChange={(e) => updateProfile({ physicianNameAr: e.target.value })}
+              className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 outline-none focus:border-teal-500 dark:border-slate-700 dark:bg-slate-900"
+            />
+          </label>
+          <label className="space-y-1">
+            <span className="font-semibold">Specialty (EN)</span>
+            <input
+              value={profile.specialtyEn}
+              onChange={(e) => updateProfile({ specialtyEn: e.target.value })}
+              className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 outline-none focus:border-teal-500 dark:border-slate-700 dark:bg-slate-900"
+            />
+          </label>
+          <label className="space-y-1">
+            <span className="font-semibold">Registration / Syndicate No. (optional)</span>
+            <input
+              value={profile.registrationNumber}
+              onChange={(e) => updateProfile({ registrationNumber: e.target.value })}
+              placeholder="Leave blank if demo"
+              className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 font-mono outline-none focus:border-teal-500 dark:border-slate-700 dark:bg-slate-900"
+            />
+          </label>
+          <label className="space-y-1">
+            <span className="font-semibold">Qualifications (optional)</span>
+            <input
+              value={profile.qualifications}
+              onChange={(e) => updateProfile({ qualifications: e.target.value })}
+              placeholder="e.g., MSc, MD"
+              className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 outline-none focus:border-teal-500 dark:border-slate-700 dark:bg-slate-900"
+            />
+          </label>
+          <label className="space-y-1">
+            <span className="font-semibold">Phone</span>
+            <input
+              value={profile.phone}
+              onChange={(e) => updateProfile({ phone: e.target.value })}
+              placeholder="Clinic phone"
+              className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 outline-none focus:border-teal-500 dark:border-slate-700 dark:bg-slate-900"
+            />
+          </label>
+          <label className="space-y-1">
+            <span className="font-semibold">Default Consultation Fee (EGP)</span>
+            <input
+              type="number"
+              min={0}
+              value={profile.defaultFeeEgp}
+              onChange={(e) => updateProfile({ defaultFeeEgp: Math.max(0, Number(e.target.value) || 0) })}
+              className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 tabular-nums outline-none focus:border-teal-500 dark:border-slate-700 dark:bg-slate-900"
+            />
+          </label>
+          <label className="space-y-1 sm:col-span-2 lg:col-span-3">
+            <span className="font-semibold">Address (EN / AR)</span>
+            <div className="grid gap-2 sm:grid-cols-2">
+              <input
+                value={profile.addressEn}
+                onChange={(e) => updateProfile({ addressEn: e.target.value })}
+                placeholder="Address (EN)"
+                className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 outline-none focus:border-teal-500 dark:border-slate-700 dark:bg-slate-900"
+              />
+              <input
+                dir="rtl"
+                value={profile.addressAr}
+                onChange={(e) => updateProfile({ addressAr: e.target.value })}
+                placeholder="العنوان (عربي)"
+                className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 outline-none focus:border-teal-500 dark:border-slate-700 dark:bg-slate-900"
+              />
+            </div>
+          </label>
+        </div>
+      </Panel>
+
       <div className="grid gap-5 lg:grid-cols-2">
         {/* Preferences */}
         <Panel title={isAr ? 'تفضيلات الواجهة' : 'Workspace Preferences'}>
@@ -358,15 +602,26 @@ export function SettingsView({ theme, onToggleTheme, casesWarning }: SettingsVie
           </div>
         </div>
 
-        <div className="mt-4 border-t border-slate-200 pt-4 dark:border-slate-800">
-          <div className="mb-2 text-xs font-bold text-slate-900 dark:text-white">
-            {isAr ? 'عوائق الإطلاق السريري غير القابلة للتفاوض' : 'Non-negotiable deployment blockers'}
+        <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 pt-4 dark:border-slate-800">
+          <div className="min-w-0 flex-1">
+            <div className="mb-2 text-xs font-bold text-slate-900 dark:text-white">
+              {isAr ? 'عوائق الإطلاق السريري غير القابلة للتفاوض' : 'Non-negotiable deployment blockers'}
+            </div>
+            <ul className="list-disc space-y-1.5 ps-5 text-xs leading-5 text-slate-600 dark:text-slate-300">
+              {DEPLOYMENT_BLOCKERS.map((b) => (
+                <li key={b}>{b}</li>
+              ))}
+            </ul>
           </div>
-          <ul className="list-disc space-y-1.5 ps-5 text-xs leading-5 text-slate-600 dark:text-slate-300">
-            {DEPLOYMENT_BLOCKERS.map((b) => (
-              <li key={b}>{b}</li>
-            ))}
-          </ul>
+          {onOpenTerms && (
+            <button
+              type="button"
+              onClick={onOpenTerms}
+              className="shrink-0 rounded-xl border border-teal-300 bg-teal-50 px-3.5 py-2 text-xs font-semibold text-teal-800 transition hover:bg-teal-100 dark:border-teal-800 dark:bg-teal-950/40 dark:text-teal-200 dark:hover:bg-teal-950/70"
+            >
+              {isAr ? 'مراجعة سياسة الخصوصية والشروط' : 'Review Privacy & Terms'}
+            </button>
+          )}
         </div>
       </Panel>
     </div>

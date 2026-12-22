@@ -1,14 +1,16 @@
 import { useMemo, useState } from 'react';
 import { CalendarDays, CheckCircle2, Clock, Plus, Trash2 } from 'lucide-react';
+import { useClinic } from '../context/ClinicContext';
 import { useLanguage } from '../context/LanguageContext';
 import { useWorkspace, type FollowUpStatus } from '../context/WorkspaceContext';
 import type { SheetRow } from '../lib/api';
-import { clean } from '../utils/formatters';
+import { canViewPatientName, maskPatientName } from '../utils/permissions';
 import { CircularProgress, Panel } from './ClinicUI';
+import { PatientQuickPicker } from './PatientQuickPicker';
 
 interface FollowupsViewProps {
   patients: SheetRow[];
-  onGoToScheduling: () => void;
+  onGoToScheduling: (prefill?: { caseId: string; patientName: string; reason?: string }) => void;
 }
 
 function todayIso(): string {
@@ -24,7 +26,9 @@ function addDaysIso(days: number): string {
 
 export function FollowupsView({ patients, onGoToScheduling }: FollowupsViewProps) {
   const { isAr, t } = useLanguage();
+  const { activeRole } = useClinic();
   const { followUps, addFollowUp, updateFollowUp, deleteFollowUp } = useWorkspace();
+  const showNames = canViewPatientName(activeRole);
 
   const [caseId, setCaseId] = useState('');
   const [patientName, setPatientName] = useState('');
@@ -35,14 +39,6 @@ export function FollowupsView({ patients, onGoToScheduling }: FollowupsViewProps
   const [filter, setFilter] = useState<'all' | FollowUpStatus | 'overdue'>('all');
 
   const today = todayIso();
-
-  const patientIds = useMemo(
-    () =>
-      Array.from(
-        new Set(patients.map((p) => clean(p['Patient ID'] || p.Case_ID, '')).filter(Boolean))
-      ).sort(),
-    [patients]
-  );
 
   const isOverdue = (due: string, status: FollowUpStatus) =>
     status === 'Pending' && due < today;
@@ -71,16 +67,18 @@ export function FollowupsView({ patients, onGoToScheduling }: FollowupsViewProps
 
   const handleAdd = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!patientName.trim() || !reason.trim()) return;
+    const effectiveName = patientName.trim() || caseId.trim();
+    if (!effectiveName || !reason.trim()) return;
     addFollowUp({
       caseId: caseId.trim() || 'DEMO-FU',
-      patientName: patientName.trim(),
+      patientName: effectiveName,
       reason: reason.trim(),
       intervalLabel,
       dueDate,
       status: 'Pending',
       doctorNote: doctorNote.trim(),
     });
+    setCaseId('');
     setPatientName('');
     setReason('');
     setDoctorNote('');
@@ -127,25 +125,33 @@ export function FollowupsView({ patients, onGoToScheduling }: FollowupsViewProps
           sub={t.common.localDemoLabel}
         >
           <form onSubmit={handleAdd} className="space-y-3">
-            <input
-              list="fu-patient-ids"
-              value={caseId}
-              onChange={(e) => setCaseId(e.target.value)}
-              placeholder={isAr ? 'معرّف الحالة (مثال P001)' : 'Synthetic Case ID (e.g., P001)'}
-              className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs outline-none focus:border-teal-500 dark:border-slate-700 dark:bg-slate-900"
+            <PatientQuickPicker
+              caseId={caseId}
+              onChangeCaseId={setCaseId}
+              sheetPatients={patients}
+              idLabel={isAr ? 'معرّف الحالة (اضغط لاختيار مريض حديث)' : 'Synthetic Case ID (click for recent)'}
+              onSelectPatient={(picked) => {
+                setCaseId(picked.caseId);
+                setPatientName(picked.patientName);
+              }}
             />
-            <datalist id="fu-patient-ids">
-              {patientIds.map((id) => (
-                <option key={id} value={id} />
-              ))}
-            </datalist>
-            <input
-              required
-              value={patientName}
-              onChange={(e) => setPatientName(e.target.value)}
-              placeholder={isAr ? 'اسم تجريبي للمريض *' : 'Synthetic patient label *'}
-              className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs outline-none focus:border-teal-500 dark:border-slate-700 dark:bg-slate-900"
-            />
+            {showNames ? (
+              <input
+                required={!caseId.trim()}
+                value={patientName}
+                onChange={(e) => setPatientName(e.target.value)}
+                placeholder={isAr ? 'اسم تجريبي للمريض *' : 'Synthetic patient label *'}
+                className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs outline-none focus:border-teal-500 dark:border-slate-700 dark:bg-slate-900"
+              />
+            ) : (
+              <div className="rounded-xl border border-amber-300/70 bg-amber-50/70 px-3 py-2 text-[11px] font-medium text-amber-900 dark:border-amber-900/60 dark:bg-amber-950/30 dark:text-amber-200">
+                {caseId.trim()
+                  ? maskPatientName(patientName, caseId, activeRole, isAr)
+                  : isAr
+                    ? 'أسماء المرضى مرئية للطبيب فقط — اختر الحالة بالمعرّف.'
+                    : 'Patient names are visible to Physician only — select by Case ID.'}
+              </div>
+            )}
             <input
               required
               value={reason}
@@ -254,7 +260,7 @@ export function FollowupsView({ patients, onGoToScheduling }: FollowupsViewProps
                         )}
                       </div>
                       <div className="mt-1 font-semibold text-slate-800 dark:text-slate-100">
-                        {f.patientName} — {f.reason}
+                        {maskPatientName(f.patientName, f.caseId, activeRole, isAr)} — {f.reason}
                       </div>
                       {f.doctorNote && (
                         <div className="mt-0.5 text-[11px] text-slate-500">{f.doctorNote}</div>
@@ -281,7 +287,13 @@ export function FollowupsView({ patients, onGoToScheduling }: FollowupsViewProps
                       </button>
                       <button
                         type="button"
-                        onClick={onGoToScheduling}
+                        onClick={() =>
+                          onGoToScheduling({
+                            caseId: f.caseId,
+                            patientName: f.patientName,
+                            reason: f.reason,
+                          })
+                        }
                         title="Book appointment"
                         className="rounded-lg border border-slate-200 p-1.5 text-slate-600 hover:border-teal-500 dark:border-slate-700 dark:text-slate-300"
                       >

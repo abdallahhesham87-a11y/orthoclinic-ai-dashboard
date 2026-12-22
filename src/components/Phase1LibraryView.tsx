@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react';
+import { QrCode } from 'lucide-react';
 import {
   COMMON_INTAKE_FIELDS,
   COMMON_TEMPLATE_HEADER,
@@ -13,6 +14,7 @@ import type { SheetRow } from '../lib/api';
 import { escapeHtml } from '../utils/print';
 import { Panel } from './ClinicUI';
 import { PrintActionButton } from './PrintButton';
+import { QrCodeModal } from './QrCodeModal';
 
 interface Phase1LibraryViewProps {
   gids: Record<string, number>;
@@ -49,6 +51,7 @@ export function Phase1LibraryView({
   const [headerValues, setHeaderValues] = useState<Record<string, Record<string, string>>>({});
   const [showHeaderFields, setShowHeaderFields] = useState(true);
   const [copyStatus, setCopyStatus] = useState<'idle' | 'copied' | 'error'>('idle');
+  const [formQr, setFormQr] = useState<'patient' | 'doctor' | null>(null);
 
   const activeTemplate =
     INTAKE_TEMPLATES.find((t) => t.id === phase1Disease) || INTAKE_TEMPLATES[0];
@@ -231,22 +234,44 @@ export function Phase1LibraryView({
               <b>{casesTab}</b> ({patientsCount} rows). Click Refresh data after submitting a form.
             </p>
             <div className="mt-3 flex flex-wrap gap-2">
-              <a
-                href={PATIENT_FORM_URL}
-                target="_blank"
-                rel="noreferrer"
-                className="rounded-lg bg-slate-900 px-3 py-2 text-xs font-semibold text-white transition hover:bg-teal-800 dark:bg-teal-800"
-              >
-                Open patient intake form ↗
-              </a>
-              <a
-                href={DOCTOR_FORM_URL}
-                target="_blank"
-                rel="noreferrer"
-                className="rounded-lg border border-slate-300 px-3 py-2 text-xs font-semibold text-slate-700 transition hover:border-teal-500 dark:border-slate-600 dark:text-slate-200"
-              >
-                Open doctor assessment form ↗
-              </a>
+              <div className="inline-flex overflow-hidden rounded-lg">
+                <a
+                  href={PATIENT_FORM_URL}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="bg-slate-900 px-3 py-2 text-xs font-semibold text-white transition hover:bg-teal-800 dark:bg-teal-800"
+                >
+                  Open patient intake form ↗
+                </a>
+                <button
+                  type="button"
+                  onClick={() => setFormQr('patient')}
+                  title="Patient Form QR Code"
+                  aria-label="Patient Form QR Code"
+                  className="border-s border-slate-700 bg-slate-800 px-2.5 py-2 text-white transition hover:bg-teal-700 dark:border-teal-700 dark:bg-teal-900"
+                >
+                  <QrCode className="h-3.5 w-3.5" />
+                </button>
+              </div>
+              <div className="inline-flex overflow-hidden rounded-lg border border-slate-300 dark:border-slate-600">
+                <a
+                  href={DOCTOR_FORM_URL}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="px-3 py-2 text-xs font-semibold text-slate-700 transition hover:text-teal-700 dark:text-slate-200"
+                >
+                  Open doctor assessment form ↗
+                </a>
+                <button
+                  type="button"
+                  onClick={() => setFormQr('doctor')}
+                  title="Doctor Form QR Code"
+                  aria-label="Doctor Form QR Code"
+                  className="border-s border-slate-300 px-2.5 py-2 text-slate-700 transition hover:bg-teal-50 hover:text-teal-700 dark:border-slate-600 dark:text-slate-200 dark:hover:bg-teal-950/40"
+                >
+                  <QrCode className="h-3.5 w-3.5" />
+                </button>
+              </div>
             </div>
           </article>
         </div>
@@ -574,6 +599,19 @@ export function Phase1LibraryView({
           Open full assessment traceability
         </button>
       </Panel>
+
+      <QrCodeModal
+        open={formQr !== null}
+        title={formQr === 'doctor' ? 'Doctor Assessment Google Form' : 'Patient Intake Google Form'}
+        referenceId={formQr === 'doctor' ? 'DOCTOR-FORM' : 'PATIENT-FORM'}
+        value={formQr === 'doctor' ? DOCTOR_FORM_URL : PATIENT_FORM_URL}
+        subtitle={
+          formQr === 'doctor'
+            ? 'Scan to open the Doctor Assessment Form'
+            : 'Scan to open the Patient Intake Form'
+        }
+        onClose={() => setFormQr(null)}
+      />
     </div>
   );
 }

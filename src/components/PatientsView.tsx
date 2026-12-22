@@ -4,6 +4,7 @@ import {
   CalendarDays,
   CalendarClock,
   FileText,
+  MessageCircle,
   Pill,
   Plus,
   QrCode,
@@ -11,12 +12,17 @@ import {
   Trash2,
   UserCheck,
 } from 'lucide-react';
+import { useClinic } from '../context/ClinicContext';
 import { useLanguage } from '../context/LanguageContext';
 import { useWorkspace } from '../context/WorkspaceContext';
 import type { SheetRow } from '../lib/api';
 import { clean } from '../utils/formatters';
+import { canDocumentClinical, canPrescribe } from '../utils/permissions';
 import { Panel } from './ClinicUI';
+import { LocalPatientsPanel } from './LocalPatientsPanel';
 import { QrCodeModal } from './QrCodeModal';
+import { VitalsLabsTab } from './VitalsLabsTab';
+import { WhatsAppDraftModal } from './WhatsAppDraftModal';
 
 interface PatientsViewProps {
   patients: SheetRow[];
@@ -27,6 +33,7 @@ interface PatientsViewProps {
   onOpenReport: (reportId: string) => void;
   onGoToScheduling: () => void;
   onGoToFollowups: () => void;
+  onOpenPrescriptions?: () => void;
 }
 
 interface UnifiedPatient {
@@ -67,8 +74,15 @@ export function PatientsView({
   onOpenReport,
   onGoToScheduling,
   onGoToFollowups,
+  onOpenPrescriptions,
 }: PatientsViewProps) {
   const { isAr, t } = useLanguage();
+  const { localPatients, queuePatientForRx, profile, activeRole } = useClinic();
+  const canRx = canPrescribe(activeRole);
+  const canClinical = canDocumentClinical(activeRole);
+  const [registryTab, setRegistryTab] = useState<'local' | 'sheets'>(() =>
+    initialPatientId || patients.length > 0 ? 'sheets' : 'local'
+  );
   const {
     appointments,
     followUps,
@@ -83,8 +97,9 @@ export function PatientsView({
   const [riskFilter, setRiskFilter] = useState<'all' | 'red' | 'standard'>('all');
   const [sortBy, setSortBy] = useState<'id' | 'date' | 'diagnosis'>('id');
   const [selectedId, setSelectedId] = useState<string>(initialPatientId || '');
-  const [detailTab, setDetailTab] = useState<'profile' | 'timeline' | 'medications' | 'records'>('profile');
+  const [detailTab, setDetailTab] = useState<'profile' | 'vitals' | 'timeline' | 'medications' | 'records'>('profile');
   const [qrOpen, setQrOpen] = useState(false);
+  const [waOpen, setWaOpen] = useState(false);
 
   // Medication schedule documentation form (no autonomous dosing!)
   const [medName, setMedName] = useState('');
@@ -258,6 +273,40 @@ export function PatientsView({
 
   return (
     <div className="space-y-5">
+      {/* Switcher between Local Bilingual Clinic Patients & Google Sheets Registry */}
+      <div className="flex flex-wrap items-center gap-1.5 rounded-xl border border-slate-200 bg-white p-1 dark:border-slate-800 dark:bg-[#0d1829]">
+        <button
+          type="button"
+          onClick={() => setRegistryTab('local')}
+          className={`rounded-lg px-3.5 py-2 text-xs font-semibold transition ${
+            registryTab === 'local'
+              ? 'bg-teal-600 text-white'
+              : 'text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800'
+          }`}
+        >
+          {isAr
+            ? `سجل المرضى المحلي (${localPatients.length})`
+            : `Local Bilingual Patients (${localPatients.length})`}
+        </button>
+        <button
+          type="button"
+          onClick={() => setRegistryTab('sheets')}
+          className={`rounded-lg px-3.5 py-2 text-xs font-semibold transition ${
+            registryTab === 'sheets'
+              ? 'bg-teal-600 text-white'
+              : 'text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800'
+          }`}
+        >
+          {isAr
+            ? `سجل Google Sheets (${unified.length})`
+            : `Google Sheets Registry (${unified.length})`}
+        </button>
+      </div>
+
+      {registryTab === 'local' ? (
+        <LocalPatientsPanel onOpenPrescriptions={onOpenPrescriptions} />
+      ) : (
+        <>
       {casesWarning && (
         <div className="flex items-start gap-2.5 rounded-xl border border-amber-200 bg-amber-50 p-3.5 text-xs leading-5 text-amber-900 dark:border-amber-900/70 dark:bg-amber-950/30 dark:text-amber-200">
           <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
@@ -399,6 +448,34 @@ export function PatientsView({
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2">
+                  {onOpenPrescriptions && canRx && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        queuePatientForRx({
+                          patientId: selected.id,
+                          patientNameEn: selected.id,
+                          patientAge: selected.age !== '—' ? selected.age : '',
+                          patientSex: selected.sex !== '—' ? selected.sex : '',
+                          allergies: selectedOverride.allergies || '',
+                          diagnosis: selected.diagnosis,
+                        });
+                        onOpenPrescriptions();
+                      }}
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-teal-300 bg-teal-50 px-3 py-2 text-xs font-semibold text-teal-800 transition hover:bg-teal-100 dark:border-teal-800 dark:bg-teal-950/40 dark:text-teal-200"
+                    >
+                      <Pill className="h-3.5 w-3.5" />
+                      {isAr ? 'روشتة' : 'Write Rx'}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setWaOpen(true)}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-300 bg-emerald-50 px-3 py-2 text-xs font-semibold text-emerald-800 transition hover:bg-emerald-100 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-200"
+                  >
+                    <MessageCircle className="h-3.5 w-3.5" />
+                    {isAr ? 'مسودة واتساب' : 'WhatsApp Draft'}
+                  </button>
                   <button
                     type="button"
                     onClick={() => setQrOpen(true)}
@@ -423,8 +500,9 @@ export function PatientsView({
                 {(
                   [
                     ['profile', isAr ? 'الملف الطبي' : 'Profile'],
+                    ...(canClinical ? [['vitals', isAr ? 'العلامات الحيوية والتحاليل' : 'Vitals & Blood Work'] as const] : []),
                     ['timeline', isAr ? 'الجدول الزمني' : 'Timeline'],
-                    ['medications', isAr ? 'جدول الأدوية' : 'Medication Schedule'],
+                    ...(canClinical ? [['medications', isAr ? 'جدول الأدوية' : 'Medication Schedule'] as const] : []),
                     ['records', isAr ? 'التقارير والمواعيد' : 'Linked Records'],
                   ] as const
                 ).map(([id, label]) => (
@@ -445,7 +523,7 @@ export function PatientsView({
 
               {/* Tab content */}
               <div className="mt-5">
-                {detailTab === 'profile' && (
+                {(detailTab === 'profile' || (!canClinical && (detailTab === 'vitals' || detailTab === 'medications'))) && (
                   <div className="space-y-4">
                     <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
                       <div className="rounded-xl bg-slate-50 p-3 dark:bg-slate-900/70">
@@ -496,7 +574,7 @@ export function PatientsView({
                             {t.common.localDemoLabel}
                           </p>
                         </div>
-                        {!editing && (
+                        {!editing && canClinical && (
                           <button
                             type="button"
                             onClick={startEditing}
@@ -594,6 +672,10 @@ export function PatientsView({
                   </div>
                 )}
 
+                {detailTab === 'vitals' && canClinical && (
+                  <VitalsLabsTab patientId={selected.id} patientLabel={selected.id} />
+                )}
+
                 {detailTab === 'timeline' && (
                   <div className="space-y-3">
                     {[
@@ -638,7 +720,7 @@ export function PatientsView({
                   </div>
                 )}
 
-                {detailTab === 'medications' && (
+                {detailTab === 'medications' && canClinical && (
                   <div className="space-y-4">
                     <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs leading-5 text-amber-900 dark:border-amber-900/70 dark:bg-amber-950/30 dark:text-amber-200">
                       {isAr
@@ -804,6 +886,19 @@ export function PatientsView({
         subtitle={isAr ? 'رابط مرجعي داخلي غير سري' : 'Internal non-confidential deep link'}
         onClose={() => setQrOpen(false)}
       />
+
+      {selected && (
+        <WhatsAppDraftModal
+          open={waOpen}
+          initialPhone={selectedOverride.contactPhone || ''}
+          recipientLabel={`${selected.id} — ${selected.diagnosis}`}
+          draftEn={`Hello,\n\nThis is ${profile.physicianNameEn || 'your physician'} from ${profile.clinicNameEn} following up regarding orthopedic case ${selected.id} (${selected.diagnosis}).\n\nPlease let us know how your symptoms are progressing and reply if you would like to confirm your next follow-up appointment.\n\nWarm regards,\n${profile.clinicNameEn}`}
+          draftAr={`مرحبًا،\n\nمعكم ${profile.physicianNameAr || 'طبيبك'} من ${profile.clinicNameAr} بخصوص متابعة حالة العظام رقم ${selected.id} (${selected.diagnosis}).\n\nنرجو طمأنتنا على تحسّن الأعراض والرد في حال الرغبة في تأكيد موعد المتابعة القادم.\n\nمع خالص التحيات،\n${profile.clinicNameAr}`}
+          onClose={() => setWaOpen(false)}
+        />
+      )}
+        </>
+      )}
     </div>
   );
 }

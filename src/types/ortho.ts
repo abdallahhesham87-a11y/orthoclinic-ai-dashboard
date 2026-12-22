@@ -2,6 +2,8 @@ export type DashboardView =
   | 'overview'
   | 'patients'
   | 'reports'
+  | 'prescriptions'
+  | 'favourites'
   | 'consultation'
   | 'intake'
   | 'scheduling'
@@ -10,6 +12,7 @@ export type DashboardView =
   | 'prompts'
   | 'analytics'
   | 'library'
+  | 'staff'
   | 'settings';
 
 export type DiseaseGroup =

@@ -8,14 +8,18 @@ import {
   CalendarDays,
   ClipboardList,
   Database,
+  FileSignature,
   FileText,
   Globe,
   LayoutDashboard,
+  Lock,
   Menu,
   Moon,
+  Pill,
   RefreshCw,
   Search,
   Settings,
+  ShieldCheck,
   Sparkles,
   Sun,
   UserCircle2,
@@ -23,8 +27,11 @@ import {
   WandSparkles,
   X,
 } from 'lucide-react';
+import { useClinic } from '../context/ClinicContext';
 import { useLanguage } from '../context/LanguageContext';
+import type { ClinicRole } from '../types/clinic';
 import type { DashboardView } from '../types/ortho';
+import { canAccessView, getRoleLabel } from '../utils/permissions';
 
 export interface AppNotification {
   id: string;
@@ -74,6 +81,9 @@ const NAV_GROUPS: NavGroupConfig[] = [
     items: [
       { id: 'overview', icon: LayoutDashboard },
       { id: 'patients', icon: Users },
+      { id: 'consultation', icon: Sparkles },
+      { id: 'prescriptions', icon: FileSignature },
+      { id: 'favourites', icon: Pill },
       { id: 'reports', icon: FileText },
     ],
   },
@@ -88,7 +98,6 @@ const NAV_GROUPS: NavGroupConfig[] = [
   {
     groupKey: 'intelligence',
     items: [
-      { id: 'consultation', icon: Sparkles },
       { id: 'guidelines', icon: BookOpen },
       { id: 'prompts', icon: WandSparkles },
       { id: 'analytics', icon: BarChart3 },
@@ -98,6 +107,7 @@ const NAV_GROUPS: NavGroupConfig[] = [
     groupKey: 'governance',
     items: [
       { id: 'library', icon: Database },
+      { id: 'staff', icon: ShieldCheck },
       { id: 'settings', icon: Settings },
     ],
   },
@@ -129,6 +139,7 @@ export function AppShell({
   children,
 }: AppShellProps) {
   const { lang, dir, isAr, toggleLang, t } = useLanguage();
+  const { ramadanMode, setRamadanMode, activeRole, setActiveRole } = useClinic();
   // Floating overlay left menu — never shifts or resizes the main page on desktop or mobile
   const [menuOpen, setMenuOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
@@ -237,22 +248,30 @@ export function AppShell({
               <div className="space-y-0.5">
                 {group.items.map(({ id, icon: Icon }) => {
                   const active = view === id;
+                  const allowed = canAccessView(activeRole, id);
                   const label = t.views[id].nav;
                   return (
                     <button
                       key={id}
                       type="button"
                       onClick={() => handleNav(id)}
-                      className={`flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-xs font-medium transition ${
-                        active
-                          ? 'bg-teal-600/20 text-teal-200 ring-1 ring-teal-500/40'
-                          : 'text-slate-300/90 hover:bg-slate-800/70 hover:text-white'
+                      className={`flex w-full items-center justify-between gap-2 rounded-xl px-3 py-2.5 text-xs font-medium transition ${
+                        !allowed
+                          ? 'text-slate-500/75 hover:bg-slate-900/70 hover:text-slate-400'
+                          : active
+                            ? 'bg-teal-600/20 text-teal-200 ring-1 ring-teal-500/40'
+                            : 'text-slate-300/90 hover:bg-slate-800/70 hover:text-white'
                       }`}
                     >
-                      <Icon
-                        className={`h-4 w-4 shrink-0 ${active ? 'text-teal-300' : 'text-slate-400'}`}
-                      />
-                      <span className="truncate">{label}</span>
+                      <span className="flex min-w-0 items-center gap-3">
+                        <Icon
+                          className={`h-4 w-4 shrink-0 ${
+                            !allowed ? 'text-slate-600' : active ? 'text-teal-300' : 'text-slate-400'
+                          }`}
+                        />
+                        <span className="truncate">{label}</span>
+                      </span>
+                      {!allowed && <Lock className="h-3.5 w-3.5 shrink-0 text-amber-500/75" />}
                     </button>
                   );
                 })}
@@ -374,6 +393,20 @@ export function AppShell({
 
           {/* Right action cluster */}
           <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
+            <button
+              type="button"
+              onClick={() => setRamadanMode(!ramadanMode)}
+              title={isAr ? 'وضع رمضان' : 'Toggle Ramadan Mode'}
+              className={`hidden h-9 items-center gap-1.5 rounded-xl border px-2.5 text-xs font-semibold transition sm:inline-flex ${
+                ramadanMode
+                  ? 'border-indigo-500 bg-indigo-600 text-white'
+                  : 'border-slate-200 bg-white text-slate-600 hover:border-indigo-400 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300'
+              }`}
+            >
+              <Moon className="h-3.5 w-3.5" />
+              <span className="hidden xl:inline">{isAr ? 'رمضان' : 'Ramadan'}</span>
+            </button>
+
             <button
               type="button"
               onClick={onRefresh}
@@ -524,29 +557,56 @@ export function AppShell({
                 className="inline-flex h-9 items-center gap-2 rounded-xl border border-slate-200 bg-white px-2 text-xs font-medium text-slate-700 transition hover:border-teal-500 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
               >
                 <UserCircle2 className="h-5 w-5 text-teal-600 dark:text-teal-400" />
-                <span className="hidden xl:inline">{t.topbar.profile}</span>
+                <span className="hidden capitalize xl:inline">{getRoleLabel(activeRole, isAr)}</span>
               </button>
 
               {profileOpen && (
-                <div className="absolute end-0 top-11 z-40 w-64 rounded-2xl border border-slate-200 bg-white p-4 shadow-xl dark:border-slate-700 dark:bg-[#0d1829]">
+                <div className="absolute end-0 top-11 z-40 w-72 rounded-2xl border border-slate-200 bg-white p-4 shadow-xl dark:border-slate-700 dark:bg-[#0d1829]">
                   <div className="text-xs font-bold text-slate-900 dark:text-white">
                     {t.topbar.profile}
                   </div>
-                  <div className="text-[11px] text-teal-700 dark:text-teal-400">
-                    {t.topbar.profileRole}
+                  <div className="text-[11px] font-semibold text-teal-700 dark:text-teal-400">
+                    {getRoleLabel(activeRole, isAr)} · {t.topbar.profileRole}
                   </div>
-                  <p className="mt-2 text-[11px] leading-4 text-slate-500 dark:text-slate-400">
-                    {t.topbar.profileNote}
+                  <div className="mt-3">
+                    <div className="mb-1.5 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                      {isAr ? 'تبديل الدور التجريبي' : 'Switch Demo Session Role'}
+                    </div>
+                    <div className="grid grid-cols-3 gap-1">
+                      {(['physician', 'receptionist', 'admin'] as ClinicRole[]).map((role) => (
+                        <button
+                          key={role}
+                          type="button"
+                          onClick={() => setActiveRole(role)}
+                          className={`rounded-lg border px-2 py-1.5 text-[10.5px] font-bold capitalize transition ${
+                            activeRole === role
+                              ? 'border-teal-500 bg-teal-600 text-white'
+                              : 'border-slate-200 bg-slate-50 text-slate-600 hover:border-teal-500 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300'
+                          }`}
+                        >
+                          {role === 'admin' ? 'Admin' : role === 'receptionist' ? 'Recep.' : 'Doctor'}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  <p className="mt-2.5 text-[10.5px] leading-4 text-slate-500 dark:text-slate-400">
+                    {activeRole === 'physician'
+                      ? isAr
+                        ? 'الطبيب فقط يمكنه رؤية أسماء المرضى والروشتات والاستشارات.'
+                        : 'Physician sees full patient names, consultations, SOAP notes, and prescriptions.'
+                      : isAr
+                        ? 'تم إخفاء أسماء المرضى والوصول السريري لهذا الدور.'
+                        : 'Patient names and physician-only modules are restricted for this role.'}
                   </p>
                   <button
                     type="button"
                     onClick={() => {
-                      onSelectView('settings');
+                      onSelectView('staff');
                       setProfileOpen(false);
                     }}
                     className="mt-3 w-full rounded-xl bg-slate-900 px-3 py-2 text-xs font-semibold text-white transition hover:bg-teal-700 dark:bg-teal-700"
                   >
-                    {t.topbar.openSettings}
+                    {isAr ? 'إدارة الصلاحيات وسجل التدقيق' : 'Permissions & Audit Log'}
                   </button>
                 </div>
               )}

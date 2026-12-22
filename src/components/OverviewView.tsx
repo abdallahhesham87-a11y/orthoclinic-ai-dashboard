@@ -15,6 +15,7 @@ import {
   YAxis,
 } from 'recharts';
 import {
+  Activity,
   AlertTriangle,
   CalendarClock,
   CalendarDays,
@@ -22,15 +23,25 @@ import {
   Clock,
   FileText,
   FolderKanban,
+  Moon,
+  Pill,
+  QrCode,
+  Sparkles,
+  Stethoscope,
+  UserPlus,
   Users,
+  Wallet,
 } from 'lucide-react';
+import { useClinic } from '../context/ClinicContext';
 import { useLanguage } from '../context/LanguageContext';
 import { useWorkspace } from '../context/WorkspaceContext';
 import { DOCTOR_FORM_URL, PATIENT_FORM_URL } from '../data/registers';
 import { postConsult, type SheetRow } from '../lib/api';
 import type { DashboardView } from '../types/ortho';
 import { clean, excerpt, tone } from '../utils/formatters';
+import { canAccessView, canViewRevenue } from '../utils/permissions';
 import { Bars, KpiCard, Panel } from './ClinicUI';
+import { QrCodeModal } from './QrCodeModal';
 
 interface OverviewViewProps {
   patients: SheetRow[];
@@ -107,6 +118,18 @@ export function OverviewView({
 }: OverviewViewProps) {
   const { isAr } = useLanguage();
   const { appointments, followUps } = useWorkspace();
+  const { localPatients, prescriptions, medications, ramadanMode, profile, specialty, activeRole } = useClinic();
+  const [heroMetric, setHeroMetric] = useState<'trend' | 'diagnosis' | 'age' | 'region'>('trend');
+  const [heroChartType, setHeroChartType] = useState<'area' | 'bar'>('area');
+  const [heroRedOnly, setHeroRedOnly] = useState(false);
+  const localDemoRevenueEgp = useMemo(
+    () => localPatients.reduce((sum, p) => sum + (Number(p.consultationFeeEgp) || 0), 0),
+    [localPatients]
+  );
+  const approvedRxCount = useMemo(
+    () => prescriptions.filter((rx) => rx.status === 'approved').length,
+    [prescriptions]
+  );
   const [diagnosisFilter, setDiagnosisFilter] = useState('All');
   const [sexFilter, setSexFilter] = useState('All');
   const [redFlagFilter, setRedFlagFilter] = useState<'All' | 'Red Flag' | 'Non-Red Flag'>('All');
@@ -121,6 +144,7 @@ export function OverviewView({
   const [consultLimitations, setConsultLimitations] = useState('');
   const [consultLoading, setConsultLoading] = useState(false);
   const [consultError, setConsultError] = useState('');
+  const [formQr, setFormQr] = useState<'patient' | 'doctor' | null>(null);
 
   const diagnosisOptions = useMemo(
     () => [
@@ -387,8 +411,565 @@ export function OverviewView({
     : 0;
   const redFlagPct = patients.length ? (totalRedFlagCount / patients.length) * 100 : 0;
 
+  const showRevenue = canViewRevenue(activeRole);
+  const canOpenRx = canAccessView(activeRole, 'prescriptions');
+  const canOpenReports = canAccessView(activeRole, 'reports');
+
+  // Interactive Hero Datasets strictly derived from real loaded state
+  const heroMonthlySeries = useMemo(() => {
+    const map = new Map<string, { sortKey: string; label: string; cases: number; redFlags: number }>();
+    patients.forEach((p) => {
+      const raw = p['Visit Date'] || p.Encounter_Date || p.Visit_Date || '';
+      const parsed = new Date(raw);
+      if (Number.isNaN(parsed.getTime())) return;
+      const sortKey = `${parsed.getFullYear()}-${String(parsed.getMonth() + 1).padStart(2, '0')}`;
+      const label = formatMonthLabel(raw) || sortKey;
+      const entry = map.get(sortKey) ?? { sortKey, label, cases: 0, redFlags: 0 };
+      entry.cases += 1;
+      if (isRedFlagRow(p)) entry.redFlags += 1;
+      map.set(sortKey, entry);
+    });
+    return Array.from(map.values()).sort((a, b) => a.sortKey.localeCompare(b.sortKey));
+  }, [patients]);
+
+  const heroDiagnosisSeries = useMemo(() => {
+    const map = new Map<string, { label: string; cases: number; redFlags: number }>();
+    patients.forEach((p) => {
+      const name = clean(p.Diagnosis || p.Primary_Diagnosis, 'Unspecified');
+      const short = name.length > 20 ? `${name.slice(0, 19)}…` : name;
+      const entry = map.get(short) ?? { label: short, cases: 0, redFlags: 0 };
+      entry.cases += 1;
+      if (isRedFlagRow(p)) entry.redFlags += 1;
+      map.set(short, entry);
+    });
+    return Array.from(map.values())
+      .sort((a, b) => b.cases - a.cases)
+      .slice(0, 7);
+  }, [patients]);
+
+  const heroAgeSeries = useMemo(() => {
+    const counts = new Map<AgeGroupLabel, { cases: number; redFlags: number }>();
+    AGE_GROUP_ORDER.forEach((g) => counts.set(g, { cases: 0, redFlags: 0 }));
+    patients.forEach((p) => {
+      const g = getAgeGroup(p.Age);
+      const b = counts.get(g)!;
+      b.cases += 1;
+      if (isRedFlagRow(p)) b.redFlags += 1;
+    });
+    return AGE_GROUP_ORDER.map((label) => ({
+      label,
+      cases: counts.get(label)!.cases,
+      redFlags: counts.get(label)!.redFlags,
+    })).filter((d) => (d.label === 'Under 18' || d.label === 'Not recorded' ? d.cases > 0 : true));
+  }, [patients]);
+
+  const heroRegionSeries = useMemo(() => {
+    const map = new Map<string, { label: string; cases: number; redFlags: number }>();
+    patients.forEach((p) => {
+      const reg = clean(p.Anatomical_Region, 'Other');
+      const entry = map.get(reg) ?? { label: reg, cases: 0, redFlags: 0 };
+      entry.cases += 1;
+      if (isRedFlagRow(p)) entry.redFlags += 1;
+      map.set(reg, entry);
+    });
+    return Array.from(map.values())
+      .sort((a, b) => b.cases - a.cases)
+      .slice(0, 7);
+  }, [patients]);
+
+  const heroModuleSeries = useMemo(
+    () => [
+      { label: isAr ? 'المرضى' : 'Patients', cases: localPatients.length + activePatientIds, redFlags: totalRedFlagCount },
+      { label: isAr ? 'المواعيد' : 'Appts', cases: scheduledAppts, redFlags: 0 },
+      { label: isAr ? 'المتابعات' : 'Follow-ups', cases: followUps.length, redFlags: openFollowUps },
+      { label: isAr ? 'الروشتات' : 'Rx', cases: prescriptions.length, redFlags: prescriptions.length - approvedRxCount },
+      { label: isAr ? 'الأدوية' : 'Meds', cases: medications.length, redFlags: 0 },
+      { label: isAr ? 'تقارير SOAP' : 'SOAP', cases: reports.length, redFlags: pendingReports.length },
+      { label: isAr ? 'النماذج' : 'Forms', cases: doctorsCount, redFlags: 0 },
+    ],
+    [
+      isAr,
+      localPatients.length,
+      activePatientIds,
+      totalRedFlagCount,
+      scheduledAppts,
+      followUps.length,
+      openFollowUps,
+      prescriptions.length,
+      approvedRxCount,
+      medications.length,
+      reports.length,
+      pendingReports.length,
+      doctorsCount,
+    ]
+  );
+
+  const heroRawSeries = useMemo(() => {
+    if (patients.length === 0) return heroModuleSeries;
+    if (heroMetric === 'diagnosis') return heroDiagnosisSeries;
+    if (heroMetric === 'age') return heroAgeSeries;
+    if (heroMetric === 'region') return heroRegionSeries;
+    return heroMonthlySeries.length >= 2 ? heroMonthlySeries : heroModuleSeries;
+  }, [
+    patients.length,
+    heroMetric,
+    heroDiagnosisSeries,
+    heroAgeSeries,
+    heroRegionSeries,
+    heroMonthlySeries,
+    heroModuleSeries,
+  ]);
+
+  const heroChartData = useMemo(
+    () => (heroRedOnly ? heroRawSeries.filter((d) => d.redFlags > 0) : heroRawSeries),
+    [heroRawSeries, heroRedOnly]
+  );
+
+  const heroPrimaryLabel =
+    patients.length === 0
+      ? isAr ? 'العناصر النشطة' : 'Loaded Records'
+      : isAr ? 'إجمالي الحالات' : 'Total Cases';
+  const heroSecondaryLabel =
+    patients.length === 0
+      ? isAr ? 'تحتاج مراجعة' : 'Pending / Open'
+      : isAr ? 'العلامات الحمراء' : 'Red Flags';
+
+  const topDiagnosisEntry = heroDiagnosisSeries[0] ?? null;
+
+  const heroDonutData = useMemo(() => {
+    if (patients.length > 0) {
+      return [
+        { name: isAr ? 'روتيني' : 'Non-Red Flag', value: Math.max(0, patients.length - totalRedFlagCount), color: '#14b8a6' },
+        { name: isAr ? 'علامة حمراء' : 'Red Flag', value: totalRedFlagCount, color: '#f43f5e' },
+      ];
+    }
+    const open = openFollowUps + (prescriptions.length - approvedRxCount) + pendingReports.length;
+    const done = Math.max(0, followUps.length - openFollowUps) + approvedRxCount + reviewedReportsCount;
+    return [
+      { name: isAr ? 'مكتمل / معتمد' : 'Completed / Approved', value: done, color: '#14b8a6' },
+      { name: isAr ? 'مفتوح / مسودة' : 'Open / Draft', value: open, color: '#f59e0b' },
+    ];
+  }, [
+    patients.length,
+    totalRedFlagCount,
+    isAr,
+    openFollowUps,
+    prescriptions.length,
+    approvedRxCount,
+    pendingReports.length,
+    followUps.length,
+    reviewedReportsCount,
+  ]);
+
+  const heroDonutTotal = heroDonutData.reduce((s, d) => s + d.value, 0);
+  const heroDonutPct = heroDonutTotal > 0 ? Math.round((heroDonutData[0].value / heroDonutTotal) * 100) : 0;
+
   return (
     <div className="space-y-5">
+      {/* Clinical Command Pulse Hero — Interactive Dark-Navy/Teal Command Center */}
+      <section className="relative overflow-hidden rounded-3xl border border-teal-500/25 bg-gradient-to-br from-[#06101f] via-[#0a1b33] to-[#06212c] p-5 text-white shadow-xl sm:p-6">
+        <div className="pointer-events-none absolute -top-24 -end-24 h-64 w-64 rounded-full bg-teal-500/15 blur-3xl" />
+        <div className="pointer-events-none absolute -bottom-24 -start-24 h-64 w-64 rounded-full bg-sky-500/15 blur-3xl" />
+
+        <div className="relative grid gap-6 xl:grid-cols-12">
+          {/* Left: Command Summary + Interactive Chart */}
+          <div className="flex flex-col justify-between xl:col-span-8">
+            <div className="flex flex-wrap items-start justify-between gap-4">
+              <div>
+                <div className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-widest text-teal-300">
+                  <Activity className="h-3.5 w-3.5" />
+                  {isAr ? 'نبض العيادة الذكية المباشر' : 'Clinical Command Pulse'}
+                </div>
+                <h2 className="mt-1 text-xl font-extrabold tracking-tight text-white sm:text-2xl">
+                  {isAr ? profile.clinicNameAr : profile.clinicNameEn}
+                </h2>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setFormQr('patient')}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-sky-400/35 bg-sky-500/15 px-3 py-1.5 text-xs font-semibold text-sky-100 backdrop-blur-xs transition hover:bg-sky-500/25"
+                >
+                  <QrCode className="h-3.5 w-3.5" />
+                  {isAr ? 'QR نموذج المريض' : 'Patient Form QR'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setFormQr('doctor')}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-teal-400/35 bg-teal-500/20 px-3 py-1.5 text-xs font-semibold text-teal-100 backdrop-blur-xs transition hover:bg-teal-500/30"
+                >
+                  <QrCode className="h-3.5 w-3.5" />
+                  {isAr ? 'QR نموذج الطبيب' : 'Doctor Form QR'}
+                </button>
+              </div>
+            </div>
+
+            {/* Key Live Clinical Insight Strip */}
+            <div className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-4">
+              <div className="rounded-xl border border-white/10 bg-white/[0.04] px-3 py-2">
+                <div className="text-[10px] font-medium uppercase tracking-wider text-slate-400">
+                  {isAr ? 'الحالات المحمّلة' : 'Cases Loaded'}
+                </div>
+                <div className="mt-0.5 text-lg font-extrabold text-white tabular-nums">
+                  {patients.length || localPatients.length}
+                </div>
+              </div>
+              <div className="rounded-xl border border-rose-400/25 bg-rose-500/10 px-3 py-2">
+                <div className="text-[10px] font-medium uppercase tracking-wider text-rose-200/80">
+                  {isAr ? 'معدل العلامات الحمراء' : 'Red-Flag Rate'}
+                </div>
+                <div className="mt-0.5 text-lg font-extrabold text-rose-300 tabular-nums">
+                  {totalRedFlagCount}{' '}
+                  <span className="text-xs font-semibold text-rose-200/80">
+                    ({patients.length ? `${redFlagPct.toFixed(0)}%` : '0%'})
+                  </span>
+                </div>
+              </div>
+              <div className="rounded-xl border border-amber-400/20 bg-amber-500/10 px-3 py-2">
+                <div className="text-[10px] font-medium uppercase tracking-wider text-amber-200/80">
+                  {isAr ? 'متابعات مفتوحة' : 'Open Follow-ups'}
+                </div>
+                <div className="mt-0.5 text-lg font-extrabold text-amber-200 tabular-nums">
+                  {openFollowUps}
+                  <span className="ms-1 text-[11px] font-medium text-amber-200/75">
+                    / {pendingReports.length} SOAP
+                  </span>
+                </div>
+              </div>
+              <div className="rounded-xl border border-teal-400/20 bg-teal-500/10 px-3 py-2">
+                <div className="text-[10px] font-medium uppercase tracking-wider text-teal-200/80">
+                  {isAr ? 'أكثر تشخيص' : 'Top Diagnosis'}
+                </div>
+                <div className="mt-0.5 truncate text-xs font-bold text-teal-100" title={topDiagnosisEntry?.label || ''}>
+                  {topDiagnosisEntry
+                    ? `${topDiagnosisEntry.label} (${topDiagnosisEntry.cases})`
+                    : `${medications.length} ${isAr ? 'دواء مرجعي' : 'drugs loaded'}`}
+                </div>
+              </div>
+            </div>
+
+            {/* Interactive Chart Controls */}
+            <div className="mt-4 flex flex-wrap items-center justify-between gap-2">
+              <div className="inline-flex flex-wrap gap-1 rounded-xl border border-white/10 bg-slate-950/40 p-1">
+                {(
+                  [
+                    ['trend', isAr ? 'الاتجاه الزمني' : 'Timeline'],
+                    ['diagnosis', isAr ? 'أهم التشخيصات' : 'Top Diagnoses'],
+                    ['age', isAr ? 'مخاطر الأعمار' : 'Age Risk'],
+                    ['region', isAr ? 'المناطق التشريحية' : 'Regions'],
+                  ] as const
+                ).map(([key, label]) => (
+                  <button
+                    key={key}
+                    type="button"
+                    disabled={patients.length === 0 && key !== 'trend'}
+                    onClick={() => setHeroMetric(key)}
+                    className={`rounded-lg px-2.5 py-1 text-[11px] font-semibold transition disabled:opacity-35 ${
+                      heroMetric === key
+                        ? 'bg-teal-500 text-slate-950 shadow-xs'
+                        : 'text-slate-300 hover:bg-white/10 hover:text-white'
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setHeroRedOnly((v) => !v)}
+                  className={`rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition ${
+                    heroRedOnly
+                      ? 'border-rose-400 bg-rose-500/25 text-rose-100'
+                      : 'border-white/15 bg-white/[0.04] text-slate-300 hover:border-rose-400/50'
+                  }`}
+                >
+                  {heroRedOnly
+                    ? isAr ? 'العلامات الحمراء فقط ✓' : 'Red Flags Only ✓'
+                    : isAr ? 'تصفية العلامات الحمراء' : 'Filter Red Flags'}
+                </button>
+                <div className="inline-flex rounded-lg border border-white/15 bg-slate-950/40 p-0.5 text-[11px]">
+                  {(['area', 'bar'] as const).map((t) => (
+                    <button
+                      key={t}
+                      type="button"
+                      onClick={() => setHeroChartType(t)}
+                      className={`rounded-md px-2 py-0.5 font-semibold capitalize transition ${
+                        heroChartType === t
+                          ? 'bg-teal-500/25 text-teal-200'
+                          : 'text-slate-400 hover:text-white'
+                      }`}
+                    >
+                      {t === 'area' ? (isAr ? 'مساحة' : 'Area') : (isAr ? 'أعمدة' : 'Bar')}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+
+            <div className="mt-3 flex flex-wrap items-center gap-4 text-[11px] font-medium text-slate-300">
+              {!heroRedOnly && (
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="h-2.5 w-2.5 rounded-full bg-teal-400 shadow-[0_0_8px_rgba(45,212,191,0.8)]" />
+                  {heroPrimaryLabel}
+                </span>
+              )}
+              <span className="inline-flex items-center gap-1.5">
+                <span className="h-2.5 w-2.5 rounded-full bg-rose-400 shadow-[0_0_8px_rgba(251,113,133,0.8)]" />
+                {heroSecondaryLabel}
+              </span>
+              <span className="ms-auto inline-flex items-center gap-1 text-teal-300/90 tabular-nums">
+                <Sparkles className="h-3 w-3" />
+                {medications.length} {isAr ? 'دواء مصري مرجعي' : 'Egyptian Rx drugs'}
+              </span>
+            </div>
+
+            <div className="mt-2 h-56 w-full sm:h-64">
+              {heroChartData.length === 0 ? (
+                <div className="flex h-full items-center justify-center rounded-xl border border-white/10 bg-white/[0.02] text-xs text-slate-400">
+                  {isAr ? 'لا توجد علامات حمراء في هذا العرض.' : 'No red-flag entries match this view.'}
+                </div>
+              ) : heroChartType === 'bar' ? (
+                <ResponsiveContainer width="100%" height="100%">
+                  <BarChart data={heroChartData} margin={{ top: 10, right: 12, left: -18, bottom: 4 }}>
+                    <CartesianGrid stroke="rgba(148,163,184,0.14)" strokeDasharray="3 3" vertical={false} />
+                    <XAxis
+                      dataKey="label"
+                      tick={{ fontSize: 10.5, fill: '#cbd5e1' }}
+                      axisLine={{ stroke: 'rgba(148,163,184,0.22)' }}
+                      tickLine={false}
+                    />
+                    <YAxis
+                      allowDecimals={false}
+                      tick={{ fontSize: 10.5, fill: '#94a3b8' }}
+                      axisLine={false}
+                      tickLine={false}
+                    />
+                    <Tooltip
+                      contentStyle={{
+                        backgroundColor: '#071324',
+                        border: '1px solid rgba(45,212,191,0.35)',
+                        borderRadius: '0.75rem',
+                        color: '#f8fafc',
+                        fontSize: '12px',
+                      }}
+                    />
+                    {!heroRedOnly && (
+                      <Bar dataKey="cases" name={heroPrimaryLabel} fill="#2dd4bf" radius={[6, 6, 0, 0]} maxBarSize={36} />
+                    )}
+                    <Bar dataKey="redFlags" name={heroSecondaryLabel} fill="#fb7185" radius={[6, 6, 0, 0]} maxBarSize={36} />
+                  </BarChart>
+                </ResponsiveContainer>
+              ) : (
+                <ResponsiveContainer width="100%" height="100%">
+                  <AreaChart data={heroChartData} margin={{ top: 10, right: 12, left: -18, bottom: 4 }}>
+                    <defs>
+                      <linearGradient id="heroTealGlow" x1="0" y1="0" x2="0" y2="1">
+                        <stop offset="5%" stopColor="#14b8a6" stopOpacity={0.55} />
+                        <stop offset="95%" stopColor="#14b8a6" stopOpacity={0.02} />
+                      </linearGradient>
+                      <linearGradient id="heroRoseGlow" x1="0" y1="0" x2="0" y2="1">
+                        <stop offset="5%" stopColor="#f43f5e" stopOpacity={0.45} />
+                        <stop offset="95%" stopColor="#f43f5e" stopOpacity={0.02} />
+                      </linearGradient>
+                    </defs>
+                    <CartesianGrid stroke="rgba(148,163,184,0.14)" strokeDasharray="3 3" vertical={false} />
+                    <XAxis
+                      dataKey="label"
+                      tick={{ fontSize: 10.5, fill: '#cbd5e1' }}
+                      axisLine={{ stroke: 'rgba(148,163,184,0.22)' }}
+                      tickLine={false}
+                    />
+                    <YAxis
+                      allowDecimals={false}
+                      tick={{ fontSize: 10.5, fill: '#94a3b8' }}
+                      axisLine={false}
+                      tickLine={false}
+                    />
+                    <Tooltip
+                      contentStyle={{
+                        backgroundColor: '#071324',
+                        border: '1px solid rgba(45,212,191,0.35)',
+                        borderRadius: '0.75rem',
+                        color: '#f8fafc',
+                        fontSize: '12px',
+                      }}
+                    />
+                    {!heroRedOnly && (
+                      <Area
+                        type="monotone"
+                        dataKey="cases"
+                        name={heroPrimaryLabel}
+                        stroke="#2dd4bf"
+                        strokeWidth={2.5}
+                        fill="url(#heroTealGlow)"
+                        animationDuration={700}
+                        activeDot={{ r: 5, fill: '#5eead4', stroke: '#042f2e', strokeWidth: 2 }}
+                      />
+                    )}
+                    <Area
+                      type="monotone"
+                      dataKey="redFlags"
+                      name={heroSecondaryLabel}
+                      stroke="#fb7185"
+                      strokeWidth={2}
+                      fill="url(#heroRoseGlow)"
+                      animationDuration={900}
+                      activeDot={{ r: 4, fill: '#fda4af', stroke: '#4c0519', strokeWidth: 2 }}
+                    />
+                  </AreaChart>
+                </ResponsiveContainer>
+              )}
+            </div>
+          </div>
+
+          {/* Right: Glowing Live Donut + Mini Top Breakdown */}
+          <div className="flex flex-col justify-between rounded-2xl border border-white/10 bg-white/[0.04] p-4 backdrop-blur-xs xl:col-span-4">
+            <div className="flex items-center justify-between gap-2">
+              <div className="text-xs font-bold text-slate-100">
+                {patients.length > 0
+                  ? isAr ? 'توازن خطورة الحالات' : 'Case Safety Split'
+                  : isAr ? 'حالة الإنجاز والاعتماد' : 'Workflow Readiness'}
+              </div>
+              <span className="font-mono text-[10px] text-teal-300 tabular-nums">
+                {heroDonutTotal} {isAr ? 'سجل' : 'total'}
+              </span>
+            </div>
+
+            <div className="relative mx-auto my-2 h-40 w-40">
+              <ResponsiveContainer width="100%" height="100%">
+                <PieChart>
+                  <Pie
+                    data={heroDonutTotal > 0 ? heroDonutData : [{ name: 'Empty', value: 1, color: '#1e293b' }]}
+                    dataKey="value"
+                    nameKey="name"
+                    innerRadius={52}
+                    outerRadius={72}
+                    paddingAngle={heroDonutTotal > 0 ? 4 : 0}
+                    stroke="none"
+                    animationDuration={850}
+                  >
+                    {(heroDonutTotal > 0 ? heroDonutData : [{ name: 'Empty', value: 1, color: '#1e293b' }]).map((seg) => (
+                      <Cell key={seg.name} fill={seg.color} />
+                    ))}
+                  </Pie>
+                  {heroDonutTotal > 0 && (
+                    <Tooltip
+                      contentStyle={{
+                        backgroundColor: '#071324',
+                        border: '1px solid rgba(45,212,191,0.35)',
+                        borderRadius: '0.75rem',
+                        color: '#f8fafc',
+                        fontSize: '12px',
+                      }}
+                    />
+                  )}
+                </PieChart>
+              </ResponsiveContainer>
+              <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center">
+                <span className="text-2xl font-extrabold text-white tabular-nums">
+                  {heroDonutTotal > 0 ? `${heroDonutPct}%` : '—'}
+                </span>
+                <span className="text-[10px] text-slate-300">
+                  {patients.length > 0
+                    ? isAr ? 'غير طارئ' : 'Routine'
+                    : isAr ? 'مكتمل' : 'Approved'}
+                </span>
+              </div>
+            </div>
+
+            <div className="space-y-1.5 text-xs">
+              {heroDonutData.map((d) => (
+                <div key={d.name} className="flex items-center justify-between rounded-lg bg-white/[0.04] px-3 py-1.5">
+                  <span className="flex items-center gap-2 text-slate-200">
+                    <span className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: d.color }} />
+                    {d.name}
+                  </span>
+                  <span className="font-bold text-white tabular-nums">{d.value}</span>
+                </div>
+              ))}
+              {heroDiagnosisSeries.slice(0, 2).length > 0 && (
+                <div className="mt-2 border-t border-white/10 pt-2">
+                  <div className="mb-1 text-[10px] font-bold uppercase tracking-wider text-teal-300">
+                    {isAr ? 'الأكثر شيوعًا' : 'Leading Diagnoses'}
+                  </div>
+                  {heroDiagnosisSeries.slice(0, 2).map((dg) => (
+                    <div key={dg.label} className="flex items-center justify-between py-0.5 text-[11px] text-slate-300">
+                      <span className="truncate pe-2">{dg.label}</span>
+                      <span className="shrink-0 font-semibold text-white tabular-nums">
+                        {dg.cases}
+                        {dg.redFlags > 0 && <span className="ms-1 text-rose-400">({dg.redFlags}!)</span>}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* Ramadan Mode Status Banner (shown only when enabled) */}
+      {ramadanMode && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-300/80 bg-amber-50/90 px-4 py-3 text-xs text-amber-950 dark:border-amber-800/70 dark:bg-amber-950/30 dark:text-amber-100">
+          <div className="flex items-start gap-2.5">
+            <Moon className="mt-0.5 h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
+            <div>
+              <div className="font-bold">
+                {isAr ? 'وضع رمضان نشط في العيادة' : 'Ramadan Mode Active'} · {profile.ramadanHours}
+              </div>
+              <p className="mt-0.5 text-[11px] opacity-90">{profile.ramadanWorkflowNote}</p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => onNavigate?.('prescriptions')}
+            className="rounded-lg border border-amber-400 bg-white px-3 py-1.5 text-[11px] font-semibold text-amber-900 transition hover:bg-amber-100 dark:border-amber-700 dark:bg-amber-950/60 dark:text-amber-100"
+          >
+            {isAr ? 'فتح الروشتات' : 'Open Prescriptions'}
+          </button>
+        </div>
+      )}
+
+      {/* Quick Clinic Actions Bar */}
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white px-4 py-3 shadow-xs dark:border-slate-800 dark:bg-[#0d1829]">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="me-1 text-[11px] font-bold uppercase tracking-wider text-teal-700 dark:text-teal-400">
+            {isAr ? 'إجراءات سريعة' : 'Quick Actions'}
+          </span>
+          {(
+            [
+              { label: isAr ? 'تسجيل مريض' : 'Register Patient', view: 'patients' as DashboardView, icon: UserPlus },
+              { label: isAr ? 'بدء استشارة' : 'Start Consultation', view: 'consultation' as DashboardView, icon: Stethoscope },
+              { label: isAr ? 'كتابة روشتة' : 'Write Prescription', view: 'prescriptions' as DashboardView, icon: Pill },
+              { label: isAr ? 'جدولة موعد' : 'Schedule Appointment', view: 'scheduling' as DashboardView, icon: CalendarDays },
+              { label: isAr ? 'الأدوية المفضّلة' : 'Medication Favourites', view: 'favourites' as DashboardView, icon: FileText },
+              { label: isAr ? 'إضافة متابعة' : 'Add Follow-up', view: 'followups' as DashboardView, icon: CalendarClock },
+            ] as const
+          )
+            .filter((act) => canAccessView(activeRole, act.view))
+            .map((act) => {
+              const Icon = act.icon;
+              return (
+                <button
+                  key={act.view}
+                  type="button"
+                  onClick={() => onNavigate?.(act.view)}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-semibold text-slate-700 transition hover:border-teal-500 hover:bg-teal-50 hover:text-teal-800 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:border-teal-500 dark:hover:bg-teal-950/40 dark:hover:text-teal-200"
+              >
+                <Icon className="h-3.5 w-3.5 text-teal-600 dark:text-teal-400" />
+                {act.label}
+              </button>
+            );
+          })}
+        </div>
+        <span className="text-[11px] font-medium capitalize text-slate-500 dark:text-slate-400">
+          {isAr ? 'التخصص النشط:' : 'Specialty:'} <b className="text-slate-700 dark:text-slate-200">{specialty}</b>
+        </span>
+      </div>
+
       {/* 8 Derived Clinical KPI Cards */}
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
         <KpiCard
@@ -422,7 +1003,7 @@ export function OverviewView({
           tone="amber"
           progressPct={reports.length ? reviewPct : undefined}
           icon={<Clock className="h-4 w-4" />}
-          onClick={() => onNavigate?.('reports')}
+          onClick={canOpenReports ? () => onNavigate?.('reports') : undefined}
         />
         <KpiCard
           label={isAr ? 'تقارير SOAP المُنشأة' : 'Generated SOAP Reports'}
@@ -430,7 +1011,7 @@ export function OverviewView({
           detail="SOAP_Reports"
           tone="slate"
           icon={<FileText className="h-4 w-4" />}
-          onClick={() => onNavigate?.('reports')}
+          onClick={canOpenReports ? () => onNavigate?.('reports') : undefined}
         />
         <KpiCard
           label={isAr ? 'حالات العلامات الحمراء' : 'Red-Flag Cases'}
@@ -460,6 +1041,58 @@ export function OverviewView({
           progressPct={followUps.length ? followUpPct : undefined}
           icon={<CalendarClock className="h-4 w-4" />}
           onClick={() => onNavigate?.('followups')}
+        />
+      </div>
+
+      {/* Browser-Local Egyptian Clinic Demo Summary */}
+      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        <KpiCard
+          label={isAr ? 'المرضى المحليون (تجريبي)' : 'Local Bilingual Patients'}
+          value={localPatients.length}
+          detail={isAr ? 'سجل محلي في المتصفح (عربي / إنجليزي)' : 'Browser-local demo registry (EN/AR)'}
+          tone="teal"
+          icon={<Users className="h-4 w-4" />}
+          onClick={() => onNavigate?.('patients')}
+        />
+        {canOpenRx && (
+          <KpiCard
+            label={isAr ? 'الروشتات المسجلة (تجريبي)' : 'Prescriptions Drafted'}
+            value={prescriptions.length}
+            detail={
+              isAr
+                ? `${approvedRxCount} معتمدة · تخزين محلي`
+                : `${approvedRxCount} approved · browser-local demo`
+            }
+            tone="blue"
+            icon={<Pill className="h-4 w-4" />}
+            onClick={() => onNavigate?.('prescriptions')}
+          />
+        )}
+        {showRevenue && (
+          <KpiCard
+            label={isAr ? 'إيرادات تجريبية (ج.م)' : 'Demo Revenue (EGP)'}
+            value={`${localDemoRevenueEgp.toLocaleString('en-US')} EGP`}
+            detail={
+              isAr
+                ? 'مجموع رسوم المرضى المحليين التجريبيين فقط'
+                : 'Sum of local demo patient fees only'
+            }
+            tone="teal"
+            icon={<Wallet className="h-4 w-4" />}
+            onClick={() => onNavigate?.('patients')}
+          />
+        )}
+        <KpiCard
+          label={isAr ? 'التخصص النشط' : 'Active Clinic Specialty'}
+          value={specialty.charAt(0).toUpperCase() + specialty.slice(1)}
+          detail={
+            ramadanMode
+              ? isAr ? 'وضع رمضان نشط' : 'Ramadan Mode ON'
+              : isAr ? 'مواعيد العمل الاعتيادية' : 'Standard schedule'
+          }
+          tone="slate"
+          icon={<Stethoscope className="h-4 w-4" />}
+          onClick={() => onNavigate?.('settings')}
         />
       </div>
 
@@ -558,22 +1191,44 @@ export function OverviewView({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <a
-            href={PATIENT_FORM_URL}
-            target="_blank"
-            rel="noreferrer"
-            className="rounded-lg border border-blue-200 bg-blue-50 px-3 py-1.5 text-xs font-semibold text-blue-700 transition hover:bg-blue-100 dark:border-blue-900 dark:bg-blue-950/40 dark:text-blue-300"
-          >
-            Patient Form ↗
-          </a>
-          <a
-            href={DOCTOR_FORM_URL}
-            target="_blank"
-            rel="noreferrer"
-            className="rounded-lg border border-teal-200 bg-teal-50 px-3 py-1.5 text-xs font-semibold text-teal-800 transition hover:bg-teal-100 dark:border-teal-900 dark:bg-teal-950/40 dark:text-teal-300"
-          >
-            Doctor Form ↗ ({doctorsCount})
-          </a>
+          <div className="inline-flex overflow-hidden rounded-lg border border-blue-200 dark:border-blue-900">
+            <a
+              href={PATIENT_FORM_URL}
+              target="_blank"
+              rel="noreferrer"
+              className="bg-blue-50 px-3 py-1.5 text-xs font-semibold text-blue-700 transition hover:bg-blue-100 dark:bg-blue-950/40 dark:text-blue-300"
+            >
+              Patient Form ↗
+            </a>
+            <button
+              type="button"
+              onClick={() => setFormQr('patient')}
+              title={isAr ? 'رمز QR لنموذج المريض' : 'Patient Form QR Code'}
+              aria-label={isAr ? 'رمز QR لنموذج المريض' : 'Patient Form QR Code'}
+              className="border-s border-blue-200 bg-blue-50 px-2 py-1.5 text-blue-700 transition hover:bg-blue-100 dark:border-blue-900 dark:bg-blue-950/40 dark:text-blue-300"
+            >
+              <QrCode className="h-3.5 w-3.5" />
+            </button>
+          </div>
+          <div className="inline-flex overflow-hidden rounded-lg border border-teal-200 dark:border-teal-900">
+            <a
+              href={DOCTOR_FORM_URL}
+              target="_blank"
+              rel="noreferrer"
+              className="bg-teal-50 px-3 py-1.5 text-xs font-semibold text-teal-800 transition hover:bg-teal-100 dark:bg-teal-950/40 dark:text-teal-300"
+            >
+              Doctor Form ↗ ({doctorsCount})
+            </a>
+            <button
+              type="button"
+              onClick={() => setFormQr('doctor')}
+              title={isAr ? 'رمز QR لنموذج الطبيب' : 'Doctor Form QR Code'}
+              aria-label={isAr ? 'رمز QR لنموذج الطبيب' : 'Doctor Form QR Code'}
+              className="border-s border-teal-200 bg-teal-50 px-2 py-1.5 text-teal-800 transition hover:bg-teal-100 dark:border-teal-900 dark:bg-teal-950/40 dark:text-teal-300"
+            >
+              <QrCode className="h-3.5 w-3.5" />
+            </button>
+          </div>
         </div>
       </div>
 
@@ -1239,6 +1894,23 @@ export function OverviewView({
         Google Sheets are synthetic. They are not real patients, prevalence estimates, clinical
         outcomes or a basis for patient-care decisions.
       </div>
+
+      <QrCodeModal
+        open={formQr !== null}
+        title={
+          formQr === 'doctor'
+            ? isAr ? 'نموذج تقييم الطبيب (Google Form)' : 'Doctor Assessment Google Form'
+            : isAr ? 'نموذج تسجيل المريض (Google Form)' : 'Patient Intake Google Form'
+        }
+        referenceId={formQr === 'doctor' ? 'DOCTOR-FORM' : 'PATIENT-FORM'}
+        value={formQr === 'doctor' ? DOCTOR_FORM_URL : PATIENT_FORM_URL}
+        subtitle={
+          formQr === 'doctor'
+            ? isAr ? 'امسح الرمز لفتح نموذج تقييم الطبيب' : 'Scan to open the Doctor Assessment Form'
+            : isAr ? 'امسح الرمز لفتح نموذج تسجيل المريض' : 'Scan to open the Patient Intake Form'
+        }
+        onClose={() => setFormQr(null)}
+      />
     </div>
   );
 }

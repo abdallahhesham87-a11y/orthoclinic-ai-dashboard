@@ -93,6 +93,16 @@ export const TRANSLATIONS: Record<
         title: 'Clinical Reports (SOAP)',
         subtitle: 'AI-assisted SOAP report workspace with bilingual patient drafts (HOLD), versioned edits, print/PDF, and demo sign-off.',
       },
+      prescriptions: {
+        nav: 'Prescriptions',
+        title: 'Prescription Editor & A4 Print',
+        subtitle: 'Egyptian private-practice bilingual prescription generator with inline editing, EN/AR/Bilingual RTL switch, Ramadan timing view, and clinician sign-off.',
+      },
+      favourites: {
+        nav: 'Medication Favourites',
+        title: 'Medication Favourites / My Prescribing Library',
+        subtitle: 'Ailment-based INN generic prescribing library with 22-field safety metadata, verified-only Egyptian brand status, and custom templates.',
+      },
       consultation: {
         nav: 'AI Consultation',
         title: 'AI Clinical Consultation',
@@ -132,6 +142,11 @@ export const TRANSLATIONS: Record<
         nav: 'Project Data Library',
         title: 'Project Data Library',
         subtitle: 'Searchable live Google Sheets registers, case traceability, prompt library evaluation, and Phase 1 assessment.',
+      },
+      staff: {
+        nav: 'Staff & Permissions',
+        title: 'Staff, Permissions & Audit Log',
+        subtitle: 'Role-based access matrix (Physician, Receptionist, Admin), demo session role switcher, and live local audit trail.',
       },
       settings: {
         nav: 'Admin & Settings',
@@ -211,6 +226,16 @@ export const TRANSLATIONS: Record<
         title: 'التقارير السريرية (SOAP)',
         subtitle: 'مساحة تقارير SOAP بمساعدة الذكاء الاصطناعي مع نسخ ثنائية اللغة (موقوفة)، سجل تعديلات، طباعة PDF، ومراجعة تجريبية.',
       },
+      prescriptions: {
+        nav: 'الروشتات الطبية',
+        title: 'محرر الروشتات الطبية والطباعة A4',
+        subtitle: 'إنشاء روشتة مصرية احترافية بالعربية أو الإنجليزية أو ثنائية اللغة مع تعديل سريع، وضع رمضان، وموافقة الطبيب قبل الطباعة.',
+      },
+      favourites: {
+        nav: 'مفضلات الأدوية',
+        title: 'مفضلات الأدوية / مكتبة الوصف الخاصة بي',
+        subtitle: 'مكتبة أدوية منظمة حسب الشكاوى الطبية بالأسماء العلمية (INN) وحالة الأسماء التجارية المصرية غير الموثّقة دون اختلاق.',
+      },
       consultation: {
         nav: 'الاستشارة بالذكاء الاصطناعي',
         title: 'الاستشارة السريرية بالذكاء الاصطناعي',
@@ -250,6 +275,11 @@ export const TRANSLATIONS: Record<
         nav: 'مكتبة بيانات المشروع',
         title: 'مكتبة بيانات المشروع',
         subtitle: 'سجلات Google Sheets المباشرة مع البحث والترتيب، تتبع الحالات، مكتبة الأوامر، وتقييم المرحلة الأولى.',
+      },
+      staff: {
+        nav: 'الطاقم والصلاحيات',
+        title: 'الطاقم والصلاحيات وسجل التدقيق',
+        subtitle: 'مصفوفة الصلاحيات (طبيب، استقبال، إدارة)، تبديل الدور التجريبي، وسجل التدقيق المحلي للعمليات.',
       },
       settings: {
         nav: 'الإدارة والإعدادات',

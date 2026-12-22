@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   CalendarDays,
@@ -7,6 +7,7 @@ import {
   QrCode,
   Trash2,
 } from 'lucide-react';
+import { useClinic } from '../context/ClinicContext';
 import { useLanguage } from '../context/LanguageContext';
 import {
   useWorkspace,
@@ -14,12 +15,15 @@ import {
   type AppointmentStatus,
 } from '../context/WorkspaceContext';
 import type { SheetRow } from '../lib/api';
-import { clean } from '../utils/formatters';
+import { canViewPatientName, maskPatientName } from '../utils/permissions';
 import { Panel } from './ClinicUI';
+import { PatientQuickPicker } from './PatientQuickPicker';
 import { QrCodeModal } from './QrCodeModal';
 
 interface SchedulingViewProps {
   patients: SheetRow[];
+  prefill?: { caseId: string; patientName: string; reason?: string } | null;
+  onClearPrefill?: () => void;
 }
 
 const SUGGESTED_SLOTS = ['09:00', '09:30', '10:00', '10:30', '11:00', '11:30', '13:00', '14:00', '15:00', '16:00'];
@@ -29,9 +33,11 @@ function todayIso(): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
 
-export function SchedulingView({ patients }: SchedulingViewProps) {
+export function SchedulingView({ patients, prefill, onClearPrefill }: SchedulingViewProps) {
   const { isAr, t } = useLanguage();
+  const { activeRole } = useClinic();
   const { appointments, addAppointment, updateAppointment, deleteAppointment } = useWorkspace();
+  const showNames = canViewPatientName(activeRole);
 
   const [calMode, setCalMode] = useState<'day' | 'week' | 'month'>('week');
   const [focusDate, setFocusDate] = useState(todayIso);
@@ -52,13 +58,13 @@ export function SchedulingView({ patients }: SchedulingViewProps) {
   // WhatsApp handoff composer state (never claims auto-sent!)
   const [waTarget, setWaTarget] = useState<AppointmentItem | null>(null);
 
-  const patientIds = useMemo(
-    () =>
-      Array.from(
-        new Set(patients.map((p) => clean(p['Patient ID'] || p.Case_ID, '')).filter(Boolean))
-      ).sort(),
-    [patients]
-  );
+  useEffect(() => {
+    if (!prefill) return;
+    setCaseId(prefill.caseId || '');
+    setPatientName(prefill.patientName || '');
+    if (prefill.reason) setReason(prefill.reason);
+    onClearPrefill?.();
+  }, [prefill, onClearPrefill]);
 
   const conflict = useMemo(
     () =>
@@ -88,7 +94,8 @@ export function SchedulingView({ patients }: SchedulingViewProps) {
 
   const handleCreate = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!patientName.trim() || !reason.trim()) return;
+    const effectiveName = patientName.trim() || caseId.trim();
+    if (!effectiveName || !reason.trim()) return;
     if (conflict) {
       setFormMsg(
         isAr
@@ -99,7 +106,7 @@ export function SchedulingView({ patients }: SchedulingViewProps) {
     }
     addAppointment({
       caseId: caseId.trim() || 'DEMO-WALKIN',
-      patientName: patientName.trim(),
+      patientName: effectiveName,
       phone: phone.trim(),
       doctor: doctor.trim() || 'Dr. Demo Orthopedic',
       reason: reason.trim(),
@@ -109,6 +116,7 @@ export function SchedulingView({ patients }: SchedulingViewProps) {
       status: 'Scheduled',
       notes: notes.trim(),
     });
+    setCaseId('');
     setPatientName('');
     setPhone('');
     setReason('');
@@ -158,36 +166,40 @@ export function SchedulingView({ patients }: SchedulingViewProps) {
           sub={t.common.localDemoLabel}
         >
           <form onSubmit={handleCreate} className="space-y-3">
-            <label className="block">
-              <span className="mb-1 block text-[11px] font-medium text-slate-600 dark:text-slate-300">
-                {isAr ? 'ربط بمعرّف حالة (اختياري)' : 'Link synthetic Case ID (optional)'}
-              </span>
-              <input
-                list="ortho-patient-ids"
-                value={caseId}
-                onChange={(e) => setCaseId(e.target.value)}
-                placeholder="e.g., P001 or ORTHO-003"
-                className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs outline-none focus:border-teal-500 dark:border-slate-700 dark:bg-slate-900"
-              />
-              <datalist id="ortho-patient-ids">
-                {patientIds.map((id) => (
-                  <option key={id} value={id} />
-                ))}
-              </datalist>
-            </label>
+            <PatientQuickPicker
+              caseId={caseId}
+              onChangeCaseId={setCaseId}
+              sheetPatients={patients}
+              idLabel={isAr ? 'ربط بمعرّف حالة أو تحميل مريض' : 'Link Case ID or load patient'}
+              onSelectPatient={(picked) => {
+                setCaseId(picked.caseId);
+                setPatientName(picked.patientName);
+                if (picked.phone) setPhone(picked.phone);
+              }}
+            />
 
-            <label className="block">
-              <span className="mb-1 block text-[11px] font-medium text-slate-600 dark:text-slate-300">
-                {isAr ? 'اسم تجريبي للمريض *' : 'Synthetic patient label *'}
-              </span>
-              <input
-                required
-                value={patientName}
-                onChange={(e) => setPatientName(e.target.value)}
-                placeholder={isAr ? 'مثال: Demo Patient A' : 'e.g., Demo Patient A'}
-                className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs outline-none focus:border-teal-500 dark:border-slate-700 dark:bg-slate-900"
-              />
-            </label>
+            {showNames ? (
+              <label className="block">
+                <span className="mb-1 block text-[11px] font-medium text-slate-600 dark:text-slate-300">
+                  {isAr ? 'اسم تجريبي للمريض *' : 'Synthetic patient label *'}
+                </span>
+                <input
+                  required={!caseId.trim()}
+                  value={patientName}
+                  onChange={(e) => setPatientName(e.target.value)}
+                  placeholder={isAr ? 'مثال: Demo Patient A' : 'e.g., Demo Patient A'}
+                  className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs outline-none focus:border-teal-500 dark:border-slate-700 dark:bg-slate-900"
+                />
+              </label>
+            ) : (
+              <div className="rounded-xl border border-amber-300/70 bg-amber-50/70 px-3 py-2 text-[11px] font-medium text-amber-900 dark:border-amber-900/60 dark:bg-amber-950/30 dark:text-amber-200">
+                {caseId.trim()
+                  ? maskPatientName(patientName, caseId, activeRole, isAr)
+                  : isAr
+                    ? 'أسماء المرضى مرئية للطبيب فقط — اختر المريض بالمعرّف.'
+                    : 'Patient names are visible to Physician only — select by Case ID.'}
+              </div>
+            )}
 
             <div className="grid gap-2.5 sm:grid-cols-2">
               <label className="block">
@@ -368,7 +380,7 @@ export function SchedulingView({ patients }: SchedulingViewProps) {
                       <span className="text-[11px] text-slate-500">{a.durationMin}m</span>
                     </div>
                     <div className="mt-1 font-semibold text-slate-800 dark:text-slate-100">
-                      {a.patientName} — {a.reason}
+                      {maskPatientName(a.patientName, a.caseId, activeRole, isAr)} — {a.reason}
                     </div>
                     <div className="mt-0.5 text-[11px] text-slate-500">{a.doctor}</div>
                   </div>

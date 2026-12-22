@@ -1,17 +1,22 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { AnalyticsView } from './components/AnalyticsView';
 import { AppShell, type AppNotification, type SearchHit } from './components/AppShell';
+import { ConsentTermsModal } from './components/ConsentTermsModal';
 import { ConsultationView } from './components/ConsultationView';
+import { FavouritesView } from './components/FavouritesView';
 import { FollowupsView } from './components/FollowupsView';
 import { GuidelinesView } from './components/GuidelinesView';
 import { LibraryView } from './components/LibraryView';
 import { OverviewView } from './components/OverviewView';
 import { PatientsView } from './components/PatientsView';
 import { Phase1LibraryView } from './components/Phase1LibraryView';
+import { PrescriptionsView } from './components/PrescriptionsView';
 import { PromptsView } from './components/PromptsView';
 import { ReportsView } from './components/ReportsView';
 import { SchedulingView } from './components/SchedulingView';
 import { SettingsView } from './components/SettingsView';
+import { StaffPermissionsView } from './components/StaffPermissionsView';
+import { ClinicProvider, useClinic } from './context/ClinicContext';
 import { LanguageProvider, useLanguage } from './context/LanguageContext';
 import { WorkspaceProvider, useWorkspace } from './context/WorkspaceContext';
 import {
@@ -22,16 +27,27 @@ import {
   type SheetMeta,
   type SheetRow,
 } from './lib/api';
+import { Lock, ShieldCheck } from 'lucide-react';
 import type { DashboardView } from './types/ortho';
 import { clean } from './utils/formatters';
+import {
+  canAccessView,
+  canViewPatientName,
+  getRequiredRoleLabel,
+  getRoleLabel,
+  maskPatientName,
+} from './utils/permissions';
 
 const THEME_STORAGE_KEY = 'orthoclinic_theme_v1';
+const TERMS_ACCEPTED_KEY = 'orthoclinic_terms_accepted_v1';
 const DEFAULT_CASES_TAB = 'orthopedic_clinic_43_redflags';
 
 const VALID_VIEWS: DashboardView[] = [
   'overview',
   'patients',
   'reports',
+  'prescriptions',
+  'favourites',
   'consultation',
   'intake',
   'scheduling',
@@ -40,6 +56,7 @@ const VALID_VIEWS: DashboardView[] = [
   'prompts',
   'analytics',
   'library',
+  'staff',
   'settings',
 ];
 
@@ -75,10 +92,12 @@ function OrthoClinicInner() {
   const { isAr, t } = useLanguage();
   const { followUps, readNotificationIds, notifPrefs, markNotificationRead, markAllNotificationsRead } =
     useWorkspace();
+  const { localPatients, medications, prescriptions, activeRole, setActiveRole } = useClinic();
 
   const [view, setViewState] = useState<DashboardView>(getInitialView);
   const [reportId, setReportIdState] = useState<string>(getInitialReportId);
   const [selectedPatientId, setSelectedPatientId] = useState<string>(getInitialCaseId);
+  const [schedulePrefill, setSchedulePrefill] = useState<{ caseId: string; patientName: string; reason?: string } | null>(null);
   const [theme, setTheme] = useState<'light' | 'dark'>(() => {
     try {
       const saved = window.localStorage.getItem(THEME_STORAGE_KEY);
@@ -88,6 +107,24 @@ function OrthoClinicInner() {
       return 'dark';
     }
   });
+  const [termsAccepted, setTermsAccepted] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem(TERMS_ACCEPTED_KEY) === '1';
+    } catch {
+      return false;
+    }
+  });
+  const [termsManualOpen, setTermsManualOpen] = useState(false);
+
+  const handleAcceptTerms = () => {
+    setTermsAccepted(true);
+    setTermsManualOpen(false);
+    try {
+      window.localStorage.setItem(TERMS_ACCEPTED_KEY, '1');
+    } catch {
+      // Ignore storage errors
+    }
+  };
 
   const [clinicData, setClinicData] = useState<DashboardData | null>(null);
   const [sheetMeta, setSheetMeta] = useState<SheetMeta | null>(null);
@@ -208,7 +245,7 @@ function OrthoClinicInner() {
       });
     }
 
-    if (notifPrefs.pendingReviews) {
+    if (notifPrefs.pendingReviews && canAccessView(activeRole, 'reports')) {
       clinicData.reports.forEach((r) => {
         const st = String(r.Review_Status ?? '').toLowerCase();
         if (!st.includes('signed') && !st.includes('reviewed')) {
@@ -224,7 +261,7 @@ function OrthoClinicInner() {
       });
     }
 
-    if (notifPrefs.redFlags) {
+    if (notifPrefs.redFlags && canViewPatientName(activeRole)) {
       clinicData.patients
         .filter((p) => {
           const st = String(p['Red Flag Status'] ?? p.Red_Flag_Status ?? '').toLowerCase();
@@ -252,14 +289,14 @@ function OrthoClinicInner() {
             id: `fu-${f.id}`,
             type: 'followup',
             title: isAr ? `متابعة متأخرة: ${f.caseId}` : `Overdue follow-up: ${f.caseId}`,
-            detail: `${f.patientName} · ${f.dueDate}`,
+            detail: `${maskPatientName(f.patientName, f.caseId, activeRole, isAr)} · ${f.dueDate}`,
             actionView: 'followups',
           });
         });
     }
 
     return items;
-  }, [clinicData, followUps, notifPrefs, isAr]);
+  }, [clinicData, followUps, notifPrefs, isAr, activeRole]);
 
   // Global cross-module search index
   const searchHits = useMemo<SearchHit[]>(() => {
@@ -318,8 +355,45 @@ function OrthoClinicInner() {
       });
     });
 
-    return hits;
-  }, [clinicData]);
+    localPatients.forEach((p) => {
+      const safeLabel = maskPatientName(p.fullNameEn || p.fullNameAr, p.id, activeRole, isAr);
+      hits.push({
+        id: `lpat-${p.id}`,
+        group: 'patient',
+        title: canViewPatientName(activeRole) ? `${safeLabel} (${p.id})` : p.id,
+        subtitle: canViewPatientName(activeRole)
+          ? p.phone || p.allergies || 'Local clinic patient'
+          : isAr ? 'الاسم مخفي (للطبيب فقط)' : 'Name protected (Physician only)',
+        view: 'patients',
+      });
+    });
+
+    if (canAccessView(activeRole, 'favourites')) {
+      medications.forEach((m) => {
+        hits.push({
+          id: `med-${m.id}`,
+          group: 'guideline',
+          title: `${m.innName} (${m.arabicGenericName})`,
+          subtitle: `${m.conditionName} · ${m.drugClass}`,
+          view: 'favourites',
+        });
+      });
+    }
+
+    if (canAccessView(activeRole, 'prescriptions')) {
+      prescriptions.forEach((rx) => {
+        hits.push({
+          id: `rx-${rx.id}`,
+          group: 'report',
+          title: `${rx.id} — ${rx.patientNameEn || rx.patientNameAr || 'Draft'}`,
+          subtitle: `${rx.date} · ${rx.items.length} item(s)`,
+          view: 'prescriptions',
+        });
+      });
+    }
+
+    return hits.filter((h) => canAccessView(activeRole, h.view));
+  }, [clinicData, localPatients, medications, prescriptions, activeRole, isAr]);
 
   const handleSelectSearchHit = (hit: SearchHit) => {
     if (hit.reportId) {
@@ -379,6 +453,44 @@ function OrthoClinicInner() {
         </div>
       )}
 
+      {!canAccessView(activeRole, view) ? (
+        <section className="mx-auto max-w-xl rounded-3xl border border-amber-500/30 bg-white p-8 text-center shadow-lg dark:bg-[#0d1829]">
+          <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-amber-500/15 text-amber-500">
+            <Lock className="h-7 w-7" />
+          </div>
+          <h2 className="mt-4 text-lg font-extrabold text-slate-900 dark:text-white">
+            {isAr ? 'وصول مقيّد حسب الدور الحالي' : 'Access Restricted by Active Role'}
+          </h2>
+          <p className="mt-2 text-xs leading-6 text-slate-600 dark:text-slate-300">
+            {isAr
+              ? `الدور النشط حاليًا هو «${getRoleLabel(activeRole, true)}» ولا يملك صلاحية فتح هذا القسم. المطلوب: ${getRequiredRoleLabel(view, true)}.`
+              : `Your active demo session role (${getRoleLabel(activeRole, false)}) does not have permission to access "${t.views[view].nav}". Required role: ${getRequiredRoleLabel(view, false)}.`}
+          </p>
+          <p className="mt-2 text-[11px] text-slate-500 dark:text-slate-400">
+            {isAr
+              ? 'أسماء المرضى والسجلات السريرية والروشتات متاحة للطبيب فقط.'
+              : 'Patient full names, consultations, SOAP reports, and prescriptions are strictly restricted to the Physician role.'}
+          </p>
+          <div className="mt-5 flex flex-wrap justify-center gap-2">
+            <button
+              type="button"
+              onClick={() => navigate('overview')}
+              className="rounded-xl border border-slate-300 px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
+            >
+              {isAr ? 'العودة للوحة الرئيسية' : 'Back to Dashboard'}
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveRole('physician')}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-teal-600 px-4 py-2 text-xs font-bold text-white hover:bg-teal-700"
+            >
+              <ShieldCheck className="h-3.5 w-3.5" />
+              {isAr ? 'التبديل إلى دور الطبيب (تجريبي)' : 'Switch Demo Role to Physician'}
+            </button>
+          </div>
+        </section>
+      ) : (
+        <>
       {!error && clinicData && view === 'overview' && (
         <OverviewView
           patients={clinicData.patients}
@@ -402,6 +514,7 @@ function OrthoClinicInner() {
           onOpenReport={openReport}
           onGoToScheduling={() => navigate('scheduling')}
           onGoToFollowups={() => navigate('followups')}
+          onOpenPrescriptions={() => navigate('prescriptions')}
         />
       )}
 
@@ -414,7 +527,20 @@ function OrthoClinicInner() {
         />
       )}
 
-      {!error && view === 'consultation' && <ConsultationView />}
+      {view === 'prescriptions' && (
+        <PrescriptionsView
+          sheetPatients={clinicData?.patients ?? []}
+          sheetDoctors={clinicData?.doctors ?? []}
+        />
+      )}
+
+      {view === 'favourites' && (
+        <FavouritesView onOpenPrescriptions={() => navigate('prescriptions')} />
+      )}
+
+      {!error && view === 'consultation' && (
+        <ConsultationView onOpenPrescriptions={() => navigate('prescriptions')} />
+      )}
 
       {!error && clinicData && view === 'intake' && (
         <Phase1LibraryView
@@ -428,13 +554,20 @@ function OrthoClinicInner() {
       )}
 
       {!error && clinicData && view === 'scheduling' && (
-        <SchedulingView patients={clinicData.patients} />
+        <SchedulingView
+          patients={clinicData.patients}
+          prefill={schedulePrefill}
+          onClearPrefill={() => setSchedulePrefill(null)}
+        />
       )}
 
       {!error && clinicData && view === 'followups' && (
         <FollowupsView
           patients={clinicData.patients}
-          onGoToScheduling={() => navigate('scheduling')}
+          onGoToScheduling={(prefill) => {
+            if (prefill) setSchedulePrefill(prefill);
+            navigate('scheduling');
+          }}
         />
       )}
 
@@ -467,13 +600,20 @@ function OrthoClinicInner() {
         />
       )}
 
+      {view === 'staff' && <StaffPermissionsView />}
+
       {view === 'settings' && (
         <SettingsView
           theme={theme}
           onToggleTheme={() => setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'))}
           casesWarning={clinicData?.casesWarning}
+          onOpenTerms={() => setTermsManualOpen(true)}
         />
       )}
+        </>
+      )}
+
+      <ConsentTermsModal open={!termsAccepted || termsManualOpen} onAccept={handleAcceptTerms} />
     </AppShell>
   );
 }
@@ -482,7 +622,9 @@ export default function App() {
   return (
     <LanguageProvider>
       <WorkspaceProvider>
-        <OrthoClinicInner />
+        <ClinicProvider>
+          <OrthoClinicInner />
+        </ClinicProvider>
       </WorkspaceProvider>
     </LanguageProvider>
   );
