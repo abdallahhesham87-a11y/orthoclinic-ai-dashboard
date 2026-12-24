@@ -21,6 +21,7 @@ import { escapeHtml } from '../utils/print';
 import {
   hasSmallNonZeroGroup,
   hasStructuredField,
+  isExplicitRedFlagRow,
   MIN_GROUP_SIZE,
   SUPPRESSED_LABEL,
   suppressSmallNamedCounts,
@@ -38,14 +39,7 @@ interface AnalyticsViewProps {
 
 const TEAL_PALETTE = ['#0d9488', '#2563eb', '#f59e0b', '#e11d48', '#64748b', '#14b8a6'];
 
-function isRedFlagRow(r: SheetRow): boolean {
-  const s = String(r['Red Flag Status'] ?? r.Red_Flag_Status ?? '').toLowerCase();
-  if (s.includes('yes') || s.includes('flag') || s.includes('urgent') || s.includes('true')) return true;
-  if (s.includes('no') || s.includes('clear') || s.includes('none')) return false;
-  return /urgent|red flag|cauda equina|compartment|absent distal pulse|open fracture|rupture|weight loss/i.test(
-    String(r['Red Flag Details'] ?? r.Red_Flags ?? '')
-  );
-}
+const isRedFlagRow = isExplicitRedFlagRow;
 
 export function AnalyticsView({ patients, doctors, reports, casesWarning }: AnalyticsViewProps) {
   const { isAr, t } = useLanguage();

@@ -10,12 +10,21 @@ export function downloadJson(filename: string, data: unknown): void {
   URL.revokeObjectURL(url);
 }
 
-function csvCell(val: unknown): string {
-  const s = String(val ?? '').replace(/\r?\n/g, ' ');
-  if (s.includes(',') || s.includes('"') || s.includes(';')) {
-    return `"${s.replace(/"/g, '""')}"`;
+/**
+ * Neutralizes spreadsheet formula injection by prefixing cells that begin with
+ * =, +, -, @, tab, or carriage return (even after leading whitespace) with a
+ * single quote, and properly RFC-4180 quotes values containing delimiters.
+ */
+export function csvCell(val: unknown): string {
+  const raw = String(val ?? '');
+  const needsFormulaGuard =
+    /^[=+\-@\t\r]/.test(raw) || /^[ \n]*[=+\-@\t\r]/.test(raw);
+  const flattened = raw.replace(/[\r\n]+/g, ' ');
+  const safe = needsFormulaGuard ? `'${flattened}` : flattened;
+  if (safe.includes(',') || safe.includes('"') || safe.includes(';') || needsFormulaGuard) {
+    return `"${safe.replace(/"/g, '""')}"`;
   }
-  return s;
+  return safe;
 }
 
 export function downloadCsv(filename: string, rows: Array<Record<string, unknown>>): void {

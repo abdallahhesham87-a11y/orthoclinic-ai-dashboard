@@ -6,6 +6,7 @@ import {
   INITIAL_MEDICATIONS,
   INITIAL_STAFF,
 } from '../data/clinicDefaults';
+import { hasLocalPatientIdConflict, normalizePatientId } from '../utils/localPatientSafety';
 import type {
   AuditLogEntry,
   BloodWorkEntry,
@@ -220,7 +221,7 @@ interface ClinicContextValue {
   deleteTemplate: (id: string) => void;
   savePrescription: (rx: PrescriptionRecord) => void;
   deletePrescription: (id: string) => void;
-  saveLocalPatient: (patient: LocalPatientRecord) => void;
+  saveLocalPatient: (patient: LocalPatientRecord, options?: { isNew?: boolean }) => boolean;
   deleteLocalPatient: (id: string) => void;
   addVitalSign: (patientId: string, entry: Omit<VitalSignEntry, 'id'>) => void;
   deleteVitalSign: (patientId: string, entryId: string) => void;
@@ -475,24 +476,40 @@ export function ClinicProvider({ children }: { children: React.ReactNode }) {
     }));
   }, []);
 
-  const saveLocalPatient = useCallback((patient: LocalPatientRecord) => {
-    setState((prev) => {
-      const exists = prev.localPatients.some((p) => p.id === patient.id);
-      const next = exists
-        ? prev.localPatients.map((p) => (p.id === patient.id ? patient : p))
-        : [patient, ...prev.localPatients];
-      return {
-        ...prev,
-        localPatients: next,
-        auditLogs: appendAudit(
-          prev,
-          exists ? 'Update patient record' : 'Register patient',
-          'Patients',
-          `${patient.id} · ${patient.fullNameEn || patient.fullNameAr}`
-        ),
-      };
-    });
-  }, []);
+  const saveLocalPatient = useCallback(
+    (patient: LocalPatientRecord, options?: { isNew?: boolean }): boolean => {
+      const normalizedId = normalizePatientId(patient.id);
+      if (!normalizedId) return false;
+      if (options?.isNew && hasLocalPatientIdConflict(state.localPatients, patient.id)) {
+        return false;
+      }
+      setState((prev) => {
+        const conflict = hasLocalPatientIdConflict(prev.localPatients, patient.id);
+        if (options?.isNew && conflict) {
+          return prev;
+        }
+        const exists = prev.localPatients.some((p) => normalizePatientId(p.id) === normalizedId);
+        const trimmedPatient: LocalPatientRecord = { ...patient, id: patient.id.trim() };
+        const next = exists
+          ? prev.localPatients.map((p) =>
+              normalizePatientId(p.id) === normalizedId ? trimmedPatient : p
+            )
+          : [trimmedPatient, ...prev.localPatients];
+        return {
+          ...prev,
+          localPatients: next,
+          auditLogs: appendAudit(
+            prev,
+            exists ? 'Update patient record' : 'Register patient',
+            'Patients',
+            `${trimmedPatient.id} · ${trimmedPatient.fullNameEn || trimmedPatient.fullNameAr}`
+          ),
+        };
+      });
+      return true;
+    },
+    [state.localPatients]
+  );
 
   const deleteLocalPatient = useCallback((id: string) => {
     setState((prev) => ({

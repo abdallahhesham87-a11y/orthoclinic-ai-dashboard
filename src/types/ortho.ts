@@ -89,7 +89,11 @@ export interface SoapReportRecord {
   Patient_Version_QA: string;
   Doctor_Reviewer: string;
   Doctor_Signoff_Date: string;
-  Release_Status: string;
+  Patient_Release_Status: string;
+  Release_Status?: string;
+  Referral_Status?: string;
+  Referral_Draft?: string;
+  Referral_QA?: string;
   AI_Disclaimer: string;
 }
 

@@ -880,11 +880,11 @@ export const INTEGRATION_STATUS_ITEMS: IntegrationComponentStatus[] = [
     name: 'SOAP Report Library, Bilingual EN/AR Patient Versions & Demo Review',
     category: 'UI & Reconstructed Views',
     status: 'synthetic-only',
-    statusLabel: 'Browser-local demo',
-    sourceRef: 'SOAP_Reports A:S · ORTHO-003 & ORTHO-004 restriction',
+    statusLabel: 'Sheets demo write-back (restricted)',
+    sourceRef: 'SOAP_Reports A:V · ORTHO-003 & ORTHO-004 restriction',
     detail:
-      'Displays synthetic SOAP drafts, expandable red-flag/summary notes, EN + AR (RTL) drafts permanently on HOLD, and ORTHO-003/004-only demo review saved to localStorage (does NOT write to Google Sheets).',
-    nextStep: 'Connect Google Sheets batchUpdate (L:N, R) or authenticated database backend.',
+      'Displays synthetic SOAP drafts, referral draft columns (T:V), EN + AR (RTL) drafts permanently on HOLD, and local draft edit history in browser localStorage. Confirmed demo reviews for synthetic cases ORTHO-003 and ORTHO-004 write back to Google Sheets via POST /api/signoff (not authenticated clinical sign-off).',
+    nextStep: 'Add authenticated server-side RBAC and tamper-evident audit logging before any non-demo use.',
   },
   {
     id: 'int-primary-sheet',

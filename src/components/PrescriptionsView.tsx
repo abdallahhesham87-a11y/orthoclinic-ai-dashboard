@@ -25,6 +25,7 @@ import type {
 import type { SheetRow } from '../lib/api';
 import { clean } from '../utils/formatters';
 import { escapeHtml } from '../utils/print';
+import { applyPatientSelectionToRx } from '../utils/prescriptionSafety';
 import { Panel } from './ClinicUI';
 import { PrintActionButton } from './PrintButton';
 import { WhatsAppDraftModal } from './WhatsAppDraftModal';
@@ -108,13 +109,19 @@ export function PrescriptionsView({ sheetPatients = [], sheetDoctors = [] }: Pre
   useEffect(() => {
     const { items, patient } = consumePendingRx();
     if (items.length || patient) {
-      setRx((prev) => ({
-        ...prev,
-        ...(patient ?? {}),
-        items: items.length ? [...prev.items, ...items] : prev.items,
-        status: 'draft',
-        updatedAt: new Date().toISOString(),
-      }));
+      setRx((prev) => {
+        const base = patient ? applyPatientSelectionToRx(prev, patient) : {
+          ...prev,
+          status: 'draft' as const,
+          approvedBy: undefined,
+          approvedAt: undefined,
+          updatedAt: new Date().toISOString(),
+        };
+        return {
+          ...base,
+          items: items.length ? [...prev.items, ...items] : prev.items,
+        };
+      });
       setClinicianApproved(false);
       setSavedNotice(isAr ? 'تم تحميل البيانات في مسودة الروشتة' : 'Queued items loaded into draft');
     }
@@ -210,24 +217,31 @@ export function PrescriptionsView({ sheetPatients = [], sheetDoctors = [] }: Pre
   };
 
   const moveItem = (idx: number, dir: -1 | 1) => {
+    setClinicianApproved(false);
     setRx((prev) => {
       const target = idx + dir;
       if (target < 0 || target >= prev.items.length) return prev;
       const next = [...prev.items];
       [next[idx], next[target]] = [next[target], next[idx]];
-      return { ...prev, items: next };
+      return { ...prev, items: next, status: 'draft', approvedBy: undefined, approvedAt: undefined, updatedAt: new Date().toISOString() };
     });
   };
 
   const duplicateItem = (item: PrescriptionItem) => {
+    setClinicianApproved(false);
     setRx((prev) => ({
       ...prev,
       items: [...prev.items, { ...item, id: `rxi-${Date.now().toString(36)}` }],
+      status: 'draft',
+      approvedBy: undefined,
+      approvedAt: undefined,
+      updatedAt: new Date().toISOString(),
     }));
   };
 
   const removeItem = (id: string) => {
-    setRx((prev) => ({ ...prev, items: prev.items.filter((it) => it.id !== id) }));
+    setRx((prev) => ({ ...prev, items: prev.items.filter((it) => it.id !== id), status: 'draft', approvedBy: undefined, approvedAt: undefined, updatedAt: new Date().toISOString() }));
+    setClinicianApproved(false);
   };
 
   const loadPatient = (selectedValue: string) => {
@@ -237,15 +251,19 @@ export function PrescriptionsView({ sheetPatients = [], sheetDoctors = [] }: Pre
       const found = localPatients.find((p) => p.id === id);
       if (!found) return;
       setLoadedPhone(found.phone || '');
-      setRx((prev) => ({
-        ...prev,
-        patientId: found.id,
-        patientNameEn: found.fullNameEn,
-        patientNameAr: found.fullNameAr,
-        patientAge: found.age,
-        patientSex: found.sex,
-        allergies: found.allergies,
-      }));
+      setClinicianApproved(false);
+      setRx((prev) =>
+        applyPatientSelectionToRx(prev, {
+          patientId: found.id,
+          patientNameEn: found.fullNameEn,
+          patientNameAr: found.fullNameAr,
+          patientAge: found.age,
+          patientSex: found.sex,
+          patientWeight: '',
+          allergies: found.allergies,
+          diagnosis: '',
+        })
+      );
       flash(isAr ? `تم تحميل المريض ${found.id}` : `Loaded local patient ${found.id}`);
       return;
     }
@@ -259,16 +277,19 @@ export function PrescriptionsView({ sheetPatients = [], sheetDoctors = [] }: Pre
       const allergies = clean(row.Allergies, '');
       const phone = clean(row.Phone || row['Phone Number'] || row.Contact, '');
       setLoadedPhone(phone);
-      setRx((prev) => ({
-        ...prev,
-        patientId: pid,
-        patientNameEn: clean(row['Patient Name'] || row.Name, pid),
-        patientNameAr: clean(row['Patient Name AR'] || '', ''),
-        patientAge: clean(row.Age, ''),
-        patientSex: clean(row.Sex, ''),
-        allergies: allergies || prev.allergies,
-        diagnosis: diagnosis || prev.diagnosis,
-      }));
+      setClinicianApproved(false);
+      setRx((prev) =>
+        applyPatientSelectionToRx(prev, {
+          patientId: pid,
+          patientNameEn: clean(row['Patient Name'] || row.Name, pid),
+          patientNameAr: clean(row['Patient Name AR'] || '', ''),
+          patientAge: clean(row.Age, ''),
+          patientSex: clean(row.Sex, ''),
+          patientWeight: '',
+          allergies,
+          diagnosis,
+        })
+      );
       flash(isAr ? `تم تحميل الحالة ${pid} من Google Sheets` : `Loaded ${pid} from Google Sheets`);
       return;
     }
@@ -286,16 +307,22 @@ export function PrescriptionsView({ sheetPatients = [], sheetDoctors = [] }: Pre
           row.Diagnosis,
         ''
       );
+      const allergies = clean(row.Allergies, '');
       const phone = clean(row.Phone || row['Phone Number'] || row.Contact, '');
       setLoadedPhone(phone);
-      setRx((prev) => ({
-        ...prev,
-        patientId: pid,
-        patientNameEn: clean(row['Patient Name'] || row.Name, pid),
-        patientAge: clean(row.Age, ''),
-        patientSex: clean(row.Sex, ''),
-        diagnosis: diagnosis || prev.diagnosis,
-      }));
+      setClinicianApproved(false);
+      setRx((prev) =>
+        applyPatientSelectionToRx(prev, {
+          patientId: pid,
+          patientNameEn: clean(row['Patient Name'] || row.Name, pid),
+          patientNameAr: clean(row['Patient Name AR'] || '', ''),
+          patientAge: clean(row.Age, ''),
+          patientSex: clean(row.Sex, ''),
+          patientWeight: '',
+          allergies,
+          diagnosis,
+        })
+      );
       flash(isAr ? `تم تحميل التقييم ${pid} من نموذج الطبيب` : `Loaded ${pid} from Doctor Responses`);
     }
   };

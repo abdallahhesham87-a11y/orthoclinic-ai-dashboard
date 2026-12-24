@@ -1,3 +1,4 @@
+import { createRateLimiter, extractClientIp } from '../server/rateLimit.ts';
 import {
   recordDemoSignoff,
   ServiceAccountNotConfiguredError,
@@ -8,7 +9,10 @@ import {
 interface VercelLikeReq {
   method?: string;
   body?: unknown;
+  headers?: Record<string, string | string[] | undefined>;
 }
+
+const checkSignoffLimit = createRateLimiter({ limit: 10, windowMs: 60_000 });
 
 interface VercelLikeRes {
   status(code: number): VercelLikeRes;
@@ -31,6 +35,12 @@ function parseBody(raw: unknown): Record<string, unknown> {
 export default async function handler(req: VercelLikeReq, res: VercelLikeRes) {
   if (req.method !== 'POST') {
     return res.status(405).json({ error: 'Method not allowed.' });
+  }
+  const rl = checkSignoffLimit(`signoff:${extractClientIp(req.headers)}`);
+  if (rl.limited) {
+    return res.status(429).json({
+      error: 'Rate limit exceeded. Please wait a minute before submitting another demo review.',
+    });
   }
 
   try {

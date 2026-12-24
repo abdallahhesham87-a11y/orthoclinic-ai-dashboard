@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   Edit3,
@@ -24,20 +24,21 @@ import {
   maskPatientName,
 } from '../utils/permissions';
 import { escapeHtml } from '../utils/print';
+import { generateLocalPatientId, validateLocalPatientId } from '../utils/localPatientSafety';
 import { Panel } from './ClinicUI';
 import { PrintActionButton } from './PrintButton';
 import { VitalsLabsTab } from './VitalsLabsTab';
 import { WhatsAppDraftModal } from './WhatsAppDraftModal';
 
 interface LocalPatientsPanelProps {
+  initialSelectedId?: string;
   onOpenPrescriptions?: () => void;
 }
 
-function emptyPatient(defaultFeeEgp: number): LocalPatientRecord {
+function emptyPatient(defaultFeeEgp: number, existingIds: string[] = []): LocalPatientRecord {
   const now = new Date().toISOString();
-  const suffix = String(Date.now()).slice(-4);
   return {
-    id: `PT-EG-${suffix}`,
+    id: generateLocalPatientId(existingIds),
     fullNameEn: '',
     fullNameAr: '',
     dob: '',
@@ -89,7 +90,7 @@ function hasAllergyWarning(allergies: string): boolean {
   return !['none', 'nkda', 'no known allergies', 'لا يوجد', 'لا توجد'].includes(clean);
 }
 
-export function LocalPatientsPanel({ onOpenPrescriptions }: LocalPatientsPanelProps) {
+export function LocalPatientsPanel({ initialSelectedId, onOpenPrescriptions }: LocalPatientsPanelProps) {
   const { isAr } = useLanguage();
   const {
     localPatients,
@@ -109,12 +110,19 @@ export function LocalPatientsPanel({ onOpenPrescriptions }: LocalPatientsPanelPr
   const [query, setQuery] = useState('');
   const [sortBy, setSortBy] = useState<'updated' | 'name' | 'id'>('updated');
   const [sexFilter, setSexFilter] = useState<'all' | 'Male' | 'Female'>('all');
-  const [selectedId, setSelectedId] = useState<string>(localPatients[0]?.id ?? '');
+  const [selectedId, setSelectedId] = useState<string>(initialSelectedId || localPatients[0]?.id || '');
+  useEffect(() => {
+    if (initialSelectedId) {
+      setSelectedId(initialSelectedId);
+    }
+  }, [initialSelectedId]);
   const [modalOpen, setModalOpen] = useState(false);
   const [draft, setDraft] = useState<LocalPatientRecord>(() =>
-    emptyPatient(profile.defaultFeeEgp)
+    emptyPatient(profile.defaultFeeEgp, localPatients.map((p) => p.id))
   );
   const [isNewDraft, setIsNewDraft] = useState(true);
+  const [editingOriginalId, setEditingOriginalId] = useState<string>('');
+  const [idError, setIdError] = useState<string>('');
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [detailTab, setDetailTab] = useState<'profile' | 'vitals'>('profile');
   const [waOpen, setWaOpen] = useState(false);
@@ -152,8 +160,10 @@ export function LocalPatientsPanel({ onOpenPrescriptions }: LocalPatientsPanelPr
   );
 
   const openCreate = () => {
-    setDraft(emptyPatient(profile.defaultFeeEgp));
+    setDraft(emptyPatient(profile.defaultFeeEgp, localPatients.map((p) => p.id)));
     setIsNewDraft(true);
+    setEditingOriginalId('');
+    setIdError('');
     setModalOpen(true);
   };
 
@@ -163,13 +173,32 @@ export function LocalPatientsPanel({ onOpenPrescriptions }: LocalPatientsPanelPr
       specialtyData: { ...(p.specialtyData ?? {}) },
     });
     setIsNewDraft(false);
+    setEditingOriginalId(p.id);
+    setIdError('');
     setModalOpen(true);
   };
 
   const handleSave = (e: React.FormEvent) => {
     e.preventDefault();
-    const idTrim = draft.id.trim();
-    if (!idTrim) return;
+    const idCheck = validateLocalPatientId(
+      localPatients,
+      draft.id,
+      isNewDraft,
+      isNewDraft ? undefined : editingOriginalId
+    );
+    if (!idCheck.ok) {
+      setIdError(
+        idCheck.reason === 'empty'
+          ? isAr
+            ? 'رقم المريض مطلوب.'
+            : 'Patient ID is required.'
+          : isAr
+            ? 'رقم المريض مستخدم بالفعل لمريض محلي آخر. اختر رقمًا فريدًا حتى لا يُستبدل السجل.'
+            : 'This Patient ID already exists. Choose a unique ID so the existing record is not overwritten.'
+      );
+      return;
+    }
+    const idTrim = idCheck.id;
     if (showNames && !draft.fullNameEn.trim() && !draft.fullNameAr.trim()) return;
     const now = new Date().toISOString();
     const existing = !isNewDraft ? localPatients.find((p) => p.id === idTrim) : undefined;
@@ -185,7 +214,16 @@ export function LocalPatientsPanel({ onOpenPrescriptions }: LocalPatientsPanelPr
       updatedAt: now,
       createdAt: isNewDraft ? now : draft.createdAt,
     };
-    saveLocalPatient(record);
+    const saved = saveLocalPatient(record, { isNew: isNewDraft });
+    if (!saved) {
+      setIdError(
+        isAr
+          ? 'رقم المريض مستخدم بالفعل. لم يتم حفظ التعديل لتفادي استبدال سجل موجود.'
+          : 'This Patient ID already exists. Save was blocked to avoid overwriting an existing record.'
+      );
+      return;
+    }
+    setIdError('');
     setSelectedId(record.id);
     setModalOpen(false);
   };
@@ -701,9 +739,18 @@ export function LocalPatientsPanel({ onOpenPrescriptions }: LocalPatientsPanelPr
                     required
                     value={draft.id}
                     disabled={!isNewDraft}
-                    onChange={(e) => setDraft((d) => ({ ...d, id: e.target.value }))}
+                    onChange={(e) => {
+                      setIdError('');
+                      setDraft((d) => ({ ...d, id: e.target.value }));
+                    }}
+                    aria-invalid={Boolean(idError)}
                     className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 font-mono disabled:opacity-60 dark:border-slate-700 dark:bg-slate-900"
                   />
+                  {idError && (
+                    <span role="alert" className="mt-1 block text-[11px] font-medium text-rose-600 dark:text-rose-400">
+                      {idError}
+                    </span>
+                  )}
                 </label>
                 <label className="block">
                   <span className="mb-1 block font-semibold">{isAr ? 'الاسم بالإنجليزية *' : 'Full Name (EN) *'}</span>

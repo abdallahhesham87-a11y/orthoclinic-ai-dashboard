@@ -4,7 +4,10 @@ import {
   SheetsApiError,
   ValidationError,
 } from '../server/sheets.ts';
+import { createRateLimiter, extractClientIp } from '../server/rateLimit.ts';
 import { buildDashboardUrl, sendRedFlagWebhook } from '../server/webhook.ts';
+
+const checkCasesLimit = createRateLimiter({ limit: 20, windowMs: 60_000 });
 
 interface VercelLikeReq {
   method?: string;
@@ -38,6 +41,12 @@ function headerValue(req: VercelLikeReq, name: string): string {
 export default async function handler(req: VercelLikeReq, res: VercelLikeRes) {
   if (req.method !== 'POST') {
     return res.status(405).json({ error: 'Method not allowed.' });
+  }
+  const rl = checkCasesLimit(`cases:${extractClientIp(req.headers)}`);
+  if (rl.limited) {
+    return res.status(429).json({
+      error: 'Rate limit exceeded. Please wait a minute before adding another case.',
+    });
   }
 
   try {

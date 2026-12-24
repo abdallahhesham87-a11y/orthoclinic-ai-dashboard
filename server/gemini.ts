@@ -1,5 +1,5 @@
 import { GoogleGenAI } from '@google/genai';
-import { getAgeGroup, MIN_GROUP_SIZE, SUPPRESSED_LABEL } from '../src/utils/privacy.ts';
+import { getAgeGroup, isExplicitRedFlagRow, MIN_GROUP_SIZE, SUPPRESSED_LABEL } from '../src/utils/privacy.ts';
 import type { DashboardDataPayload, SheetRow } from './sheets.ts';
 
 const SYSTEM_INSTRUCTION =
@@ -112,18 +112,7 @@ export function buildAggregateSnapshot(data: DashboardDataPayload) {
     ? [...visibleMonths, [SUPPRESSED_LABEL, SUPPRESSED_LABEL]]
     : visibleMonths;
 
-  const redFlagCount = patients.filter((r) => {
-    const status = String(r['Red Flag Status'] ?? r.Red_Flag_Status ?? '').trim().toLowerCase();
-    if (status === 'yes' || status === 'true' || status.includes('flag') || status.includes('urgent')) {
-      return true;
-    }
-    if (status === 'no' || status === 'false' || status === 'clear' || status === 'none') {
-      return false;
-    }
-    return /urgent|red flag|cauda equina|compartment|absent distal pulse|open fracture|necrotising|rupture|weight loss/i.test(
-      String(r.Red_Flags ?? r['Red Flag Details'] ?? '')
-    );
-  }).length;
+  const redFlagCount = patients.filter(isExplicitRedFlagRow).length;
 
   return {
     totalSyntheticCases: patients.length,

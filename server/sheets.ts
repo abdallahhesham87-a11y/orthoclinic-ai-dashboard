@@ -1,5 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import { google } from 'googleapis';
+import { isExplicitRedFlagStatus } from '../src/utils/privacy.ts';
 
 export type SheetRow = Record<string, string | number> & { _row: number };
 
@@ -176,6 +177,8 @@ function mapCaseRow(r: SheetRow): SheetRow {
     Diagnosis: diagnosis || String(r.Diagnosis ?? ''),
     Primary_Diagnosis: diagnosis,
     Anatomical_Region: String(r.Anatomical_Region ?? '').trim(),
+    Pain_Score: String(r.Pain_Score ?? r['Pain Score'] ?? '').trim(),
+    Trauma_Flag: String(r.Trauma_Flag ?? r['Trauma Flag'] ?? '').trim(),
     'Main Complaint': complaint || String(r['Main Complaint'] ?? ''),
     'Visit Date': visitDate || String(r['Visit Date'] ?? ''),
     Visit_Date: visitDate,
@@ -322,7 +325,7 @@ export async function fetchDashboardData(bypassCache = false): Promise<Dashboard
   let casesWarning: string | undefined;
   let externalCasesErrStatus: number | undefined;
   try {
-    const casesRange = `'${CASES_TAB.replace(/'/g, "''")}'!A1:K`;
+    const casesRange = `'${CASES_TAB.replace(/'/g, "''")}'!A1:Z`;
     const casesRes = await sheets.spreadsheets.values.get({
       spreadsheetId: CASES_SHEET_ID,
       range: casesRange,
@@ -595,16 +598,13 @@ const DEFAULT_CASES_HEADERS = [
 ] as const;
 
 const EMAIL_SUBSCRIPTIONS_TAB = 'Email_Subscriptions';
-const EMAIL_SUBSCRIPTIONS_RANGE = `'${EMAIL_SUBSCRIPTIONS_TAB}'!A:G`;
+const EMAIL_SUBSCRIPTIONS_RANGE = `'${EMAIL_SUBSCRIPTIONS_TAB}'!A:Z`;
 
 /**
  * Explicit red-flag filter: matches ONLY explicit structured status values
  * and never infers red flags from free-text narratives.
  */
-export function isExplicitRedFlagStatus(value: unknown): boolean {
-  const norm = String(value ?? '').trim().toUpperCase();
-  return norm === 'YES' || norm === 'TRUE' || norm === 'FLAGGED' || norm === 'URGENT';
-}
+export { isExplicitRedFlagStatus };
 
 export function generateUniqueCaseId(
   existingIds: Iterable<string> = [],
@@ -777,7 +777,7 @@ export async function createSyntheticCase(
   const nextLock = writeLock.then(async () => {
     const sheets = deps?.sheetsClient ?? (getSheetsClient() as unknown as SheetsValueClientLike);
     const safeTab = tabName.replace(/'/g, "''");
-    const readRange = `'${safeTab}'!A:K`;
+    const readRange = `'${safeTab}'!A:Z`;
 
     let existingValues: unknown[][] = [];
     try {
@@ -893,7 +893,7 @@ export function validateSubscriptionInput(
   return { email, consent };
 }
 
-function buildSubscriptionRowValues(
+export function buildSubscriptionRowValues(
   headers: string[],
   params: {
     subscriptionId: string;
@@ -953,7 +953,7 @@ function buildSubscriptionRowValues(
     }
   }
 
-  return out.slice(0, 7);
+  return out;
 }
 
 function findEmailColumnIndex(headers: string[]): number {
@@ -1002,7 +1002,7 @@ export async function upsertEmailSubscription(
     );
     if (headerIdx < 0) {
       throw new SheetsApiError(
-        `${EMAIL_SUBSCRIPTIONS_TAB} worksheet has no header row in columns A:G.`,
+        `${EMAIL_SUBSCRIPTIONS_TAB} worksheet has no header row in columns A:Z.`,
         502
       );
     }
@@ -1034,7 +1034,7 @@ export async function upsertEmailSubscription(
         const targetRowNum = headerIdx + existingOffset + 2;
         await sheets.spreadsheets.values.update({
           spreadsheetId,
-          range: `'${EMAIL_SUBSCRIPTIONS_TAB}'!A${targetRowNum}:G${targetRowNum}`,
+          range: `'${EMAIL_SUBSCRIPTIONS_TAB}'!A${targetRowNum}:${columnIndexToA1(rowValues.length - 1)}${targetRowNum}`,
           valueInputOption: 'RAW',
           requestBody: {
             values: [rowValues],
@@ -1148,7 +1148,7 @@ export async function unsubscribeEmail(
     try {
       await sheets.spreadsheets.values.update({
         spreadsheetId,
-        range: `'${EMAIL_SUBSCRIPTIONS_TAB}'!A${targetRowNum}:G${targetRowNum}`,
+        range: `'${EMAIL_SUBSCRIPTIONS_TAB}'!A${targetRowNum}:${columnIndexToA1(rowValues.length - 1)}${targetRowNum}`,
         valueInputOption: 'RAW',
         requestBody: {
           values: [rowValues],

@@ -12,6 +12,7 @@ import {
 } from '../data/registers';
 import type { SheetRow } from '../lib/api';
 import { escapeHtml } from '../utils/print';
+import { isExplicitRedFlagRow } from '../utils/privacy';
 import { Panel } from './ClinicUI';
 import { PrintActionButton } from './PrintButton';
 import { QrCodeModal } from './QrCodeModal';
@@ -25,18 +26,7 @@ interface Phase1LibraryViewProps {
   onOpenTraceability: () => void;
 }
 
-function isRedFlagRow(r: SheetRow): boolean {
-  const status = String(r['Red Flag Status'] ?? r.Red_Flag_Status ?? '').toLowerCase();
-  if (status.includes('yes') || status.includes('flag') || status.includes('urgent') || status.includes('true')) {
-    return true;
-  }
-  if (status.includes('no') || status.includes('clear') || status.includes('none')) {
-    return false;
-  }
-  return /urgent|red flag|cauda equina|compartment|absent distal pulse|open fracture|necrotising|rupture|weight loss/i.test(
-    String(r['Red Flag Details'] ?? r.Red_Flags ?? '')
-  );
-}
+const isRedFlagRow = isExplicitRedFlagRow;
 
 export function Phase1LibraryView({
   gids,

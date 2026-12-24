@@ -40,6 +40,8 @@ export interface AppNotification {
   detail: string;
   actionView: DashboardView;
   reportId?: string;
+  patientId?: string;
+  localPatientId?: string;
 }
 
 export interface SearchHit {
@@ -50,6 +52,7 @@ export interface SearchHit {
   view: DashboardView;
   reportId?: string;
   patientId?: string;
+  localPatientId?: string;
 }
 
 interface AppShellProps {
@@ -65,6 +68,7 @@ interface AppShellProps {
   readNotificationIds: string[];
   onMarkRead: (id: string) => void;
   onMarkAllRead: (ids: string[]) => void;
+  onSelectNotification?: (notif: AppNotification) => void;
   searchHits: SearchHit[];
   onSelectSearchHit: (hit: SearchHit) => void;
   children: React.ReactNode;
@@ -134,6 +138,7 @@ export function AppShell({
   readNotificationIds,
   onMarkRead,
   onMarkAllRead,
+  onSelectNotification,
   searchHits,
   onSelectSearchHit,
   children,
@@ -510,7 +515,8 @@ export function AppShell({
                             type="button"
                             onClick={() => {
                               onMarkRead(n.id);
-                              onSelectView(n.actionView);
+                              if (onSelectNotification) onSelectNotification(n);
+                              else onSelectView(n.actionView);
                               setNotifOpen(false);
                             }}
                             className={`flex w-full items-start gap-2.5 px-4 py-3 text-start transition hover:bg-slate-50 dark:hover:bg-slate-800/50 ${

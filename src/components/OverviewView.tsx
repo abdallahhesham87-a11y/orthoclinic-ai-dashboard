@@ -40,12 +40,16 @@ import { postConsult, type SheetRow } from '../lib/api';
 import type { DashboardView } from '../types/ortho';
 import { clean, excerpt, tone } from '../utils/formatters';
 import { canAccessView, canViewRevenue } from '../utils/permissions';
+import { buildUnifiedPatientRegistry } from '../utils/patientRegistry';
+import { buildDiagnosisGroups } from '../utils/chartLabels';
 import {
   AGE_GROUP_ORDER,
   type AgeGroupLabel,
   getAgeGroup,
   hasSmallNonZeroGroup,
   hasStructuredField,
+  isExplicitRedFlagRow,
+  isExplicitSoapRedFlagStatus,
   MIN_GROUP_SIZE,
   SUPPRESSED_LABEL,
   suppressSmallNamedCounts,
@@ -60,6 +64,7 @@ interface OverviewViewProps {
   patients: SheetRow[];
   casesTab: string;
   casesWarning?: string;
+  doctors?: SheetRow[];
   doctorsCount: number;
   reports: SheetRow[];
   syncedAt: string;
@@ -72,19 +77,7 @@ const ORANGE = '#F59E0B';
 const RED = '#EF4444';
 const PAGE_SIZE = 9;
 
-function isRedFlagRow(r: SheetRow): boolean {
-  const status = String(r['Red Flag Status'] ?? r.Red_Flag_Status ?? '').toLowerCase();
-  const details = String(r['Red Flag Details'] ?? r.Red_Flags ?? '').toLowerCase();
-  if (status.includes('yes') || status.includes('flag') || status.includes('urgent') || status.includes('true')) {
-    return true;
-  }
-  if (status.includes('no') || status.includes('clear') || status.includes('none')) {
-    return false;
-  }
-  return /urgent|red flag|cauda equina|compartment|absent distal pulse|open fracture|necrotising|rupture|weight loss/i.test(
-    details
-  );
-}
+const isRedFlagRow = isExplicitRedFlagRow;
 
 function formatMonthLabel(rawDate: string): string | null {
   const parsed = new Date(rawDate);
@@ -96,6 +89,7 @@ export function OverviewView({
   patients,
   casesTab,
   casesWarning,
+  doctors = [],
   doctorsCount,
   reports,
   syncedAt,
@@ -415,7 +409,7 @@ export function OverviewView({
   }, [filteredPatients, hasStructuredRegions]);
 
   const flaggedReports = reports.filter((r) =>
-    String(r.Red_Flag_Status ?? '').toLowerCase().includes('flagged')
+    isExplicitSoapRedFlagStatus(r.Red_Flag_Status)
   );
   const uncertainReports = reports.filter((r) =>
     String(r.Red_Flag_Status ?? '').toLowerCase().includes('indeterminate')
@@ -462,18 +456,11 @@ export function OverviewView({
     }
   }
 
-  const activePatientIds = useMemo(() => {
-    const ids = new Set<string>();
-    patients.forEach((p) => {
-      const id = String(p['Patient ID'] ?? p.Case_ID ?? '').trim();
-      if (id) ids.add(id);
-    });
-    reports.forEach((r) => {
-      const id = String(r.Case_ID ?? '').trim();
-      if (id) ids.add(id);
-    });
-    return ids.size;
-  }, [patients, reports]);
+  const registryCounts = useMemo(
+    () => buildUnifiedPatientRegistry(patients, doctors, reports).counts,
+    [patients, doctors, reports]
+  );
+  const activePatientIds = registryCounts.totalUnique;
 
   const scheduledAppts = appointments.filter(
     (a) => a.status === 'Scheduled' || a.status === 'Confirmed'
@@ -518,18 +505,15 @@ export function OverviewView({
   }, [patients]);
 
   const heroDiagnosisSeries = useMemo<HeroDatum[]>(() => {
-    const map = new Map<string, { label: string; cases: number; redFlags: number }>();
-    patients.forEach((p) => {
-      const name = clean(p.Diagnosis || p.Primary_Diagnosis, 'Unspecified');
-      const short = name.length > 20 ? `${name.slice(0, 19)}…` : name;
-      const entry = map.get(short) ?? { label: short, cases: 0, redFlags: 0 };
-      entry.cases += 1;
-      if (isRedFlagRow(p)) entry.redFlags += 1;
-      map.set(short, entry);
-    });
+    const groups = buildDiagnosisGroups(
+      patients,
+      (p) => clean(p.Diagnosis || p.Primary_Diagnosis, 'Unspecified'),
+      isRedFlagRow,
+      20
+    );
     const visible: HeroDatum[] = [];
     let suppressedTotal = 0;
-    for (const e of map.values()) {
+    for (const e of groups) {
       if (e.cases < MIN_GROUP_SIZE) {
         suppressedTotal += e.cases;
       } else {
@@ -1157,7 +1141,7 @@ export function OverviewView({
         <KpiCard
           label={isAr ? 'المرضى الفريدون النشطون' : 'Active Unique Patients'}
           value={activePatientIds}
-          detail={isAr ? 'من قاعدة الحالات وتقارير SOAP' : 'Across cases DB & SOAP reports'}
+          detail={isAr ? `${registryCounts.casesRows} حالات · ${doctorsCount} طبيب · ${registryCounts.reportsRows} SOAP` : `${registryCounts.casesRows} cases · ${doctorsCount} doctor · ${registryCounts.reportsRows} SOAP`}
           tone="teal"
           icon={<Users className="h-4 w-4" />}
           onClick={() => onNavigate?.('patients')}

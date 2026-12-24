@@ -299,6 +299,7 @@ export function ReportsView({
                     </div>
                     <div class="section">
                       <p><strong>Reviewer:</strong> ${escapeHtml(clean(selected.Doctor_Reviewer, 'Pending clinician sign-off'))} · <strong>Date:</strong> ${escapeHtml(clean(selected.Doctor_Signoff_Date, '—'))}</p>
+                      <p><strong>Release status:</strong> ${escapeHtml(clean(selected.Patient_Release_Status || selected.Release_Status, 'HOLD — SYNTHETIC DEMONSTRATION ONLY; NO PATIENT RELEASE'))}</p>
                       <p style="font-size:10px;color:#64748b;">${escapeHtml(clean(selected.AI_Disclaimer, 'AI-generated draft. Synthetic demonstration only.'))}</p>
                     </div>
                   `}
@@ -544,7 +545,7 @@ export function ReportsView({
                 'No AI consistency check recorded. Doctor must review both language versions independently.'
               )}
               <br />
-              Release status: HOLD — SYNTHETIC DEMONSTRATION ONLY; NO PATIENT RELEASE
+              Release status: {clean(selected.Patient_Release_Status || selected.Release_Status, 'HOLD — SYNTHETIC DEMONSTRATION ONLY; NO PATIENT RELEASE')}
             </div>
           </Panel>
 

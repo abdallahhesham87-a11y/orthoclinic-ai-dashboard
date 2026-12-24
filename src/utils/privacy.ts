@@ -149,3 +149,74 @@ export const UNAVAILABLE_KPI_METRICS = [
     reasonAr: 'لا يوجد عمود منظم منفصل لحالات الإصابات في جدول الحالات.',
   },
 ] as const;
+
+/**
+ * Explicit structured red-flag status check.
+ * Matches ONLY explicit structured status values and never infers red flags
+ * from free-text narratives.
+ */
+export function isExplicitRedFlagStatus(value: unknown): boolean {
+  const norm = String(value ?? "").trim().toUpperCase();
+  return norm === "YES" || norm === "TRUE" || norm === "FLAGGED" || norm === "URGENT";
+}
+
+/**
+ * Checks ONLY explicit structured red-flag status columns on a case or doctor
+ * row. Never inspects free-text Red Flag Details / Red_Flags narrative columns.
+ */
+export function isExplicitRedFlagRow(row: Record<string, unknown>): boolean {
+  const candidates = [
+    row["Red Flag Status"],
+    row.Red_Flag_Status,
+    row["Are there red flags requiring escalation?"],
+  ];
+  for (const raw of candidates) {
+    const trimmed = String(raw ?? "").trim();
+    if (!trimmed) continue;
+    const upper = trimmed.toUpperCase();
+    if (
+      upper === "NO" ||
+      upper.startsWith("NO ") ||
+      upper === "FALSE" ||
+      upper === "CLEAR" ||
+      upper === "NONE" ||
+      upper === "INDETERMINATE"
+    ) {
+      return false;
+    }
+    return isExplicitRedFlagStatus(trimmed);
+  }
+  return false;
+}
+
+/**
+ * Explicit structured check for SOAP_Reports.Red_Flag_Status values such as
+ * "FLAGGED — ...", "URGENT", or "NO RED FLAG DOCUMENTED".
+ */
+export function isExplicitSoapRedFlagStatus(value: unknown): boolean {
+  const norm = String(value ?? "").trim().toLowerCase();
+  if (
+    !norm ||
+    norm === "no" ||
+    norm.startsWith("no ") ||
+    norm.startsWith("no red flag") ||
+    norm === "false" ||
+    norm === "clear" ||
+    norm === "none" ||
+    norm.includes("indeterminate")
+  ) {
+    return false;
+  }
+  return (
+    norm === "flagged" ||
+    norm.startsWith("flagged ") ||
+    norm.startsWith("flagged—") ||
+    norm.startsWith("flagged-") ||
+    norm === "urgent" ||
+    norm.startsWith("urgent ") ||
+    norm.startsWith("urgent—") ||
+    norm.startsWith("urgent-") ||
+    norm === "yes" ||
+    norm === "true"
+  );
+}

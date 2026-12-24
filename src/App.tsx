@@ -30,6 +30,9 @@ import {
 import { Lock, ShieldCheck } from 'lucide-react';
 import type { DashboardView } from './types/ortho';
 import { clean } from './utils/formatters';
+import { isExplicitRedFlagRow } from './utils/privacy';
+import { buildUnifiedPatientRegistry } from './utils/patientRegistry';
+import { normalizePatientId } from './utils/localPatientSafety';
 import {
   canAccessView,
   canViewPatientName,
@@ -97,6 +100,8 @@ function OrthoClinicInner() {
   const [view, setViewState] = useState<DashboardView>(getInitialView);
   const [reportId, setReportIdState] = useState<string>(getInitialReportId);
   const [selectedPatientId, setSelectedPatientId] = useState<string>(getInitialCaseId);
+  const [selectedLocalPatientId, setSelectedLocalPatientId] = useState<string>('');
+  const [preferredPatientTab, setPreferredPatientTab] = useState<'local' | 'sheets' | undefined>(undefined);
   const [schedulePrefill, setSchedulePrefill] = useState<{ caseId: string; patientName: string; reason?: string } | null>(null);
   const [theme, setTheme] = useState<'light' | 'dark'>(() => {
     try {
@@ -233,9 +238,11 @@ function OrthoClinicInner() {
   // Live derived notifications (zero fake alerts)
   const notifications = useMemo<AppNotification[]>(() => {
     const items: AppNotification[] = [];
-    if (!clinicData) return items;
+    const reports = Array.isArray(clinicData?.reports) ? clinicData.reports : [];
+    const patients = Array.isArray(clinicData?.patients) ? clinicData.patients : [];
+    const doctors = Array.isArray(clinicData?.doctors) ? clinicData.doctors : [];
 
-    if (notifPrefs.systemAlerts && clinicData.casesWarning) {
+    if (notifPrefs.systemAlerts && clinicData?.casesWarning) {
       items.push({
         id: 'sys-cases-warning',
         type: 'system',
@@ -245,8 +252,23 @@ function OrthoClinicInner() {
       });
     }
 
-    const reports = Array.isArray(clinicData.reports) ? clinicData.reports : [];
-    const patients = Array.isArray(clinicData.patients) ? clinicData.patients : [];
+    if (notifPrefs.systemAlerts && clinicData) {
+      const registry = buildUnifiedPatientRegistry(patients, doctors, reports);
+      registry.duplicates.reports.forEach((dup) => {
+        const firstReportId = dup.reportIds[0] || '';
+        items.push({
+          id: `dup-soap-${dup.normalizedId}`,
+          type: 'review',
+          title: isAr
+            ? `تقارير SOAP مكررة للحالة: ${dup.displayId}`
+            : `Duplicate SOAP reports for ${dup.displayId}`,
+          detail: `${dup.count} reports: ${dup.reportIds.join(', ')}`,
+          actionView: 'reports',
+          reportId: firstReportId || undefined,
+          patientId: dup.displayId,
+        });
+      });
+    }
 
     if (notifPrefs.pendingReviews && canAccessView(activeRole, 'reports')) {
       reports.forEach((r) => {
@@ -265,22 +287,34 @@ function OrthoClinicInner() {
     }
 
     if (notifPrefs.redFlags && canViewPatientName(activeRole)) {
-      patients
-        .filter((p) => {
-          const st = String(p['Red Flag Status'] ?? p.Red_Flag_Status ?? '').toLowerCase();
-          return st.includes('yes') || st.includes('flag') || st.includes('urgent');
-        })
-        .slice(0, 5)
-        .forEach((p) => {
-          const pid = clean(p['Patient ID'] || p.Case_ID, String(p._row));
-          items.push({
-            id: `rf-${pid}`,
-            type: 'red-flag',
-            title: isAr ? `علامة حمراء: ${pid}` : `Red flag flagged: ${pid}`,
-            detail: clean(p.Diagnosis || p.Primary_Diagnosis, 'Review red-flag details'),
-            actionView: 'patients',
-          });
+      const seenRedNorm = new Set<string>();
+      patients.filter(isExplicitRedFlagRow).forEach((p) => {
+        const pid = clean(p['Patient ID'] || p.Case_ID, String(p._row));
+        const norm = normalizePatientId(pid);
+        if (norm) seenRedNorm.add(norm);
+        items.push({
+          id: `rf-${pid}`,
+          type: 'red-flag',
+          title: isAr ? `علامة حمراء: ${pid}` : `Red flag flagged: ${pid}`,
+          detail: clean(p.Diagnosis || p.Primary_Diagnosis, 'Review red-flag details'),
+          actionView: 'patients',
+          patientId: pid,
         });
+      });
+      doctors.filter(isExplicitRedFlagRow).forEach((d) => {
+        const pid = clean(d.Case_ID || d['Case ID'] || d.Patient_ID, String(d._row));
+        const norm = normalizePatientId(pid);
+        if (norm && seenRedNorm.has(norm)) return;
+        if (norm) seenRedNorm.add(norm);
+        items.push({
+          id: `rf-doc-${pid}`,
+          type: 'red-flag',
+          title: isAr ? `علامة حمراء (نموذج الطبيب): ${pid}` : `Red flag (Doctor Form): ${pid}`,
+          detail: clean(d['Primary working diagnosis'] || d.Working_Diagnosis || d.Diagnosis, 'Review Doctor Form'),
+          actionView: 'patients',
+          patientId: pid,
+        });
+      });
     }
 
     if (notifPrefs.followUps) {
@@ -303,63 +337,63 @@ function OrthoClinicInner() {
 
   // Global cross-module search index
   const searchHits = useMemo<SearchHit[]>(() => {
-    if (!clinicData) return [];
     const hits: SearchHit[] = [];
-    const patients = Array.isArray(clinicData.patients) ? clinicData.patients : [];
-    const reports = Array.isArray(clinicData.reports) ? clinicData.reports : [];
-    const projectTables = clinicData.projectTables ?? {};
+    const patients = Array.isArray(clinicData?.patients) ? clinicData.patients : [];
+    const doctors = Array.isArray(clinicData?.doctors) ? clinicData.doctors : [];
+    const reports = Array.isArray(clinicData?.reports) ? clinicData.reports : [];
+    const projectTables = clinicData?.projectTables ?? {};
 
-    patients.forEach((p) => {
-      const pid = clean(p['Patient ID'] || p.Case_ID, '');
-      if (pid) {
+    if (clinicData) {
+      const registry = buildUnifiedPatientRegistry(patients, doctors, reports);
+      registry.unified.forEach((entry) => {
         hits.push({
-          id: `pat-${pid}-${p._row}`,
+          id: `pat-${entry.normalizedId}`,
           group: 'patient',
-          title: pid,
-          subtitle: `${clean(p.Diagnosis || p.Primary_Diagnosis)} · ${clean(p.Anatomical_Region)}`,
+          title: entry.id,
+          subtitle: `${entry.diagnosis} · ${entry.sources.join(' + ')}${entry.hasDuplicateRecord ? ' · Dup' : ''}`,
           view: 'patients',
-          patientId: pid,
+          patientId: entry.id,
         });
-      }
-    });
-
-    reports.forEach((r) => {
-      const rid = clean(r.Report_ID, '');
-      if (rid) {
-        hits.push({
-          id: `rep-${rid}`,
-          group: 'report',
-          title: `${rid} (${clean(r.Case_ID)})`,
-          subtitle: clean(r.Review_Status, 'SOAP Draft'),
-          view: 'reports',
-          reportId: rid,
-        });
-      }
-    });
-
-    (projectTables.Clinical_Pathways ?? []).forEach((row) => {
-      const title = clean(row.Pathway_Title || row.Disease_Group, '');
-      if (title) {
-        hits.push({
-          id: `gl-${row._row}`,
-          group: 'guideline',
-          title,
-          subtitle: clean(row.Primary_References, 'Clinical Pathway'),
-          view: 'guidelines',
-        });
-      }
-    });
-
-    (projectTables.Phase1_Prompt_Library ?? []).forEach((row) => {
-      const pid = clean(row.Prompt_ID, `Prompt ${row._row}`);
-      hits.push({
-        id: `pr-${row._row}`,
-        group: 'prompt',
-        title: pid,
-        subtitle: clean(row.Prompt_Text || row.Category, 'Phase 1 Prompt'),
-        view: 'prompts',
       });
-    });
+
+      reports.forEach((r) => {
+        const rid = clean(r.Report_ID, '');
+        if (rid) {
+          hits.push({
+            id: `rep-${rid}`,
+            group: 'report',
+            title: `${rid} (${clean(r.Case_ID)})`,
+            subtitle: clean(r.Review_Status, 'SOAP Draft'),
+            view: 'reports',
+            reportId: rid,
+          });
+        }
+      });
+
+      (projectTables.Clinical_Pathways ?? []).forEach((row) => {
+        const title = clean(row.Pathway_Title || row.Disease_Group, '');
+        if (title) {
+          hits.push({
+            id: `gl-${row._row}`,
+            group: 'guideline',
+            title,
+            subtitle: clean(row.Primary_References, 'Clinical Pathway'),
+            view: 'guidelines',
+          });
+        }
+      });
+
+      (projectTables.Phase1_Prompt_Library ?? []).forEach((row) => {
+        const pid = clean(row.Prompt_ID, `Prompt ${row._row}`);
+        hits.push({
+          id: `pr-${row._row}`,
+          group: 'prompt',
+          title: pid,
+          subtitle: clean(row.Prompt_Text || row.Category, 'Phase 1 Prompt'),
+          view: 'prompts',
+        });
+      });
+    }
 
     (Array.isArray(localPatients) ? localPatients : []).forEach((p) => {
       const safeLabel = maskPatientName(p.fullNameEn || p.fullNameAr, p.id, activeRole, isAr);
@@ -371,6 +405,7 @@ function OrthoClinicInner() {
           ? p.phone || p.allergies || 'Local clinic patient'
           : isAr ? 'الاسم مخفي (للطبيب فقط)' : 'Name protected (Physician only)',
         view: 'patients',
+        localPatientId: p.id,
       });
     });
 
@@ -391,7 +426,7 @@ function OrthoClinicInner() {
         hits.push({
           id: `rx-${rx.id}`,
           group: 'report',
-          title: `${rx.id} — ${rx.patientNameEn || rx.patientNameAr || 'Draft'}`,
+          title: `${rx.id} — ${maskPatientName(rx.patientNameEn || rx.patientNameAr, rx.patientId, activeRole, isAr)}`,
           subtitle: `${rx.date} · ${(rx.items ?? []).length} item(s)`,
           view: 'prescriptions',
         });
@@ -401,18 +436,52 @@ function OrthoClinicInner() {
     return hits.filter((h) => canAccessView(activeRole, h.view));
   }, [clinicData, localPatients, medications, prescriptions, activeRole, isAr]);
 
+  const openPatient = (pid: string) => {
+    setSelectedLocalPatientId('');
+    setSelectedPatientId(pid);
+    setPreferredPatientTab('sheets');
+    setViewState('patients');
+    syncUrl('patients', '', pid, true);
+  };
+
+  const openLocalPatient = (pid: string) => {
+    setSelectedPatientId('');
+    setSelectedLocalPatientId(pid);
+    setPreferredPatientTab('local');
+    setViewState('patients');
+    syncUrl('patients', '', '', true);
+  };
+
   const handleSelectSearchHit = (hit: SearchHit) => {
     if (hit.reportId) {
       openReport(hit.reportId);
       return;
     }
+    if (hit.localPatientId) {
+      openLocalPatient(hit.localPatientId);
+      return;
+    }
     if (hit.patientId) {
-      setSelectedPatientId(hit.patientId);
-      setViewState('patients');
-      syncUrl('patients', '', hit.patientId, true);
+      openPatient(hit.patientId);
       return;
     }
     navigate(hit.view);
+  };
+
+  const handleSelectNotification = (notif: AppNotification) => {
+    if (notif.reportId && canAccessView(activeRole, 'reports')) {
+      openReport(notif.reportId);
+      return;
+    }
+    if (notif.localPatientId && canAccessView(activeRole, 'patients')) {
+      openLocalPatient(notif.localPatientId);
+      return;
+    }
+    if (notif.patientId && canAccessView(activeRole, 'patients')) {
+      openPatient(notif.patientId);
+      return;
+    }
+    navigate(notif.actionView);
   };
 
   return (
@@ -429,6 +498,7 @@ function OrthoClinicInner() {
       readNotificationIds={readNotificationIds}
       onMarkRead={markNotificationRead}
       onMarkAllRead={markAllNotificationsRead}
+      onSelectNotification={handleSelectNotification}
       searchHits={searchHits}
       onSelectSearchHit={handleSelectSearchHit}
     >
@@ -502,6 +572,7 @@ function OrthoClinicInner() {
           patients={clinicData.patients}
           casesTab={casesTab}
           casesWarning={clinicData.casesWarning}
+          doctors={clinicData.doctors}
           doctorsCount={clinicData.doctors.length}
           reports={clinicData.reports}
           syncedAt={clinicData.syncedAt}
@@ -510,20 +581,27 @@ function OrthoClinicInner() {
         />
       )}
 
-      {!error && clinicData && view === 'patients' && (
+      {view === 'patients' && (clinicData || error) && (
         <PatientsView
-          patients={clinicData.patients}
-          doctors={clinicData.doctors}
-          reports={clinicData.reports}
-          casesWarning={clinicData.casesWarning}
+          patients={clinicData?.patients ?? []}
+          doctors={clinicData?.doctors ?? []}
+          reports={clinicData?.reports ?? []}
+          casesWarning={clinicData?.casesWarning}
           initialPatientId={selectedPatientId}
+          initialLocalPatientId={selectedLocalPatientId}
+          initialRegistryTab={preferredPatientTab}
+          apiUnavailable={Boolean(error)}
           onOpenReport={openReport}
           onGoToScheduling={() => navigate('scheduling')}
           onGoToFollowups={() => navigate('followups')}
           onOpenPrescriptions={() => navigate('prescriptions')}
-          onCaseCreated={async () => {
-            await loadData(true);
-          }}
+          onCaseCreated={
+            error
+              ? undefined
+              : async () => {
+                  await loadData(true);
+                }
+          }
         />
       )}
 
@@ -562,17 +640,17 @@ function OrthoClinicInner() {
         />
       )}
 
-      {!error && clinicData && view === 'scheduling' && (
+      {view === 'scheduling' && (clinicData || error) && (
         <SchedulingView
-          patients={clinicData.patients}
+          patients={clinicData?.patients ?? []}
           prefill={schedulePrefill}
           onClearPrefill={() => setSchedulePrefill(null)}
         />
       )}
 
-      {!error && clinicData && view === 'followups' && (
+      {view === 'followups' && (clinicData || error) && (
         <FollowupsView
-          patients={clinicData.patients}
+          patients={clinicData?.patients ?? []}
           onGoToScheduling={(prefill) => {
             if (prefill) setSchedulePrefill(prefill);
             navigate('scheduling');

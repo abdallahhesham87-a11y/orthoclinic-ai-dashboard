@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   CalendarDays,
@@ -18,6 +18,9 @@ import { useWorkspace } from '../context/WorkspaceContext';
 import type { SheetRow } from '../lib/api';
 import { clean } from '../utils/formatters';
 import { canDocumentClinical, canPrescribe } from '../utils/permissions';
+import { isExplicitRedFlagRow, isExplicitSoapRedFlagStatus } from '../utils/privacy';
+import { normalizePatientId } from '../utils/localPatientSafety';
+import { buildUnifiedPatientRegistry, type UnifiedPatientEntry } from '../utils/patientRegistry';
 import { AddCasePanel } from './AddCasePanel';
 import { Panel } from './ClinicUI';
 import { LocalPatientsPanel } from './LocalPatientsPanel';
@@ -31,6 +34,9 @@ interface PatientsViewProps {
   reports: SheetRow[];
   casesWarning?: string;
   initialPatientId?: string;
+  initialLocalPatientId?: string;
+  initialRegistryTab?: 'local' | 'sheets';
+  apiUnavailable?: boolean;
   onOpenReport: (reportId: string) => void;
   onGoToScheduling: () => void;
   onGoToFollowups: () => void;
@@ -38,43 +44,14 @@ interface PatientsViewProps {
   onCaseCreated?: () => Promise<void> | void;
 }
 
-interface UnifiedPatient {
-  id: string;
-  source: 'Cases DB' | 'Doctor Form' | 'SOAP Report';
-  diagnosis: string;
-  region: string;
-  age: string;
-  sex: string;
-  visitDate: string;
-  redFlag: boolean;
-  redFlagDetails: string;
-  complaint: string;
-  action: string;
-  linkedReports: SheetRow[];
-  linkedDoctorRows: SheetRow[];
-}
+type UnifiedPatient = UnifiedPatientEntry;
 
-function isRedFlagRow(r: SheetRow): boolean {
-  const status = String(
-    r['Red Flag Status'] ??
-      r.Red_Flag_Status ??
-      r['Are there red flags requiring escalation?'] ??
-      ''
-  )
-    .trim()
-    .toUpperCase();
-  if (status.startsWith('NO ') || status === 'NO' || status === 'FALSE' || status === 'CLEAR' || status === 'NONE') {
-    return false;
-  }
-  return status === 'YES' || status === 'TRUE' || status === 'FLAGGED' || status === 'URGENT';
-}
+const isRedFlagRow = isExplicitRedFlagRow;
 
 function isSoapRedFlag(statusRaw: unknown): boolean {
   const s = String(statusRaw ?? '').trim().toLowerCase();
-  if (!s || s.startsWith('no red flag') || s.startsWith('no ') || s === 'no' || s === 'clear' || s === 'none') {
-    return false;
-  }
-  return s.includes('flagged') || s.includes('urgent') || s === 'yes' || s === 'true';
+  if (s.startsWith('no red flag')) return false;
+  return isExplicitSoapRedFlagStatus(statusRaw);
 }
 
 export function PatientsView({
@@ -83,6 +60,9 @@ export function PatientsView({
   reports,
   casesWarning,
   initialPatientId,
+  initialLocalPatientId,
+  initialRegistryTab,
+  apiUnavailable = false,
   onOpenReport,
   onGoToScheduling,
   onGoToFollowups,
@@ -93,9 +73,12 @@ export function PatientsView({
   const { localPatients, queuePatientForRx, profile, activeRole } = useClinic();
   const canRx = canPrescribe(activeRole);
   const canClinical = canDocumentClinical(activeRole);
-  const [registryTab, setRegistryTab] = useState<'local' | 'sheets'>(() =>
-    initialPatientId || patients.length > 0 ? 'sheets' : 'local'
-  );
+  const [registryTab, setRegistryTab] = useState<'local' | 'sheets'>(() => {
+    if (initialRegistryTab) return initialRegistryTab;
+    if (initialLocalPatientId) return 'local';
+    if (apiUnavailable && patients.length === 0) return 'local';
+    return initialPatientId || patients.length > 0 ? 'sheets' : 'local';
+  });
   const {
     appointments,
     followUps,
@@ -110,6 +93,21 @@ export function PatientsView({
   const [riskFilter, setRiskFilter] = useState<'all' | 'red' | 'standard'>('all');
   const [sortBy, setSortBy] = useState<'id' | 'date' | 'diagnosis'>('id');
   const [selectedId, setSelectedId] = useState<string>(initialPatientId || '');
+  useEffect(() => {
+    if (initialRegistryTab) setRegistryTab(initialRegistryTab);
+  }, [initialRegistryTab]);
+  useEffect(() => {
+    if (initialLocalPatientId) {
+      setRegistryTab('local');
+    }
+  }, [initialLocalPatientId]);
+  useEffect(() => {
+    if (initialPatientId) {
+      setSelectedId(initialPatientId);
+      setRegistryTab('sheets');
+      setEditing(false);
+    }
+  }, [initialPatientId]);
   const [detailTab, setDetailTab] = useState<'profile' | 'vitals' | 'timeline' | 'medications' | 'records'>('profile');
   const [qrOpen, setQrOpen] = useState(false);
   const [waOpen, setWaOpen] = useState(false);
@@ -131,96 +129,13 @@ export function PatientsView({
     clinicalNotes: '',
   });
 
-  const { unified, duplicates } = useMemo(() => {
-    const map = new Map<string, UnifiedPatient>();
-    const idCounts = new Map<string, number>();
-
-    for (const p of patients) {
-      const id = clean(p['Patient ID'] || p.Case_ID, `ROW-${p._row}`);
-      idCounts.set(id, (idCounts.get(id) ?? 0) + 1);
-      if (!map.has(id)) {
-        map.set(id, {
-          id,
-          source: 'Cases DB',
-          diagnosis: clean(p.Diagnosis || p.Primary_Diagnosis, 'Unspecified'),
-          region: clean(p.Anatomical_Region, 'Not recorded'),
-          age: clean(p.Age, '—'),
-          sex: clean(p.Sex, '—'),
-          visitDate: clean(p['Visit Date'] || p.Encounter_Date || p.Visit_Date, '—'),
-          redFlag: isRedFlagRow(p),
-          redFlagDetails: clean(p['Red Flag Details'] || p.Red_Flags, 'None documented'),
-          complaint: clean(p['Main Complaint'] || p.Chief_Complaint, 'See source sheet'),
-          action: clean(p['Recommended Action'], 'Clinician review required'),
-          linkedReports: [],
-          linkedDoctorRows: [],
-        });
-      }
-    }
-
-    for (const d of doctors) {
-      const id = clean(d.Case_ID || d['Case ID'] || d.Patient_ID, '');
-      if (!id) continue;
-      if (!map.has(id)) {
-        map.set(id, {
-          id,
-          source: 'Doctor Form',
-          diagnosis: clean(
-            d['Primary working diagnosis'] ||
-              d.Working_Diagnosis ||
-              d['Working Diagnosis'] ||
-              d.Suspected_Diagnosis ||
-              d.Diagnosis,
-            'Submitted via Doctor Form'
-          ),
-          region: clean(d.Anatomical_Region || d.Region, 'Not recorded'),
-          age: clean(d.Age, '—'),
-          sex: clean(d.Sex, '—'),
-          visitDate: clean(d['Encounter date'] || d.Encounter_Date || d.Assessment_Date || d.Timestamp, '—'),
-          redFlag: isRedFlagRow(d),
-          redFlagDetails: clean(
-            d['Are there red flags requiring escalation?'] || d.Red_Flags || d['Red Flag Assessment'],
-            'Verify in Doctor_Responses'
-          ),
-          complaint: clean(d.Chief_Complaint || d['Main Complaint'], 'See Doctor_Responses sheet'),
-          action: clean(d['Referral or escalation plan'] || d.Referral_Plan, 'Review form submission'),
-          linkedReports: [],
-          linkedDoctorRows: [d],
-        });
-      } else {
-        map.get(id)!.linkedDoctorRows.push(d);
-      }
-    }
-
-    for (const r of reports) {
-      const id = clean(r.Case_ID, '');
-      if (!id) continue;
-      if (!map.has(id)) {
-        map.set(id, {
-          id,
-          source: 'SOAP Report',
-          diagnosis: clean(r.Patient_Summary, 'SOAP case').slice(0, 80),
-          region: 'See SOAP report',
-          age: '—',
-          sex: '—',
-          visitDate: clean(r.Generated_At, '—'),
-          redFlag: isSoapRedFlag(r.Red_Flag_Status),
-          redFlagDetails: clean(r.Red_Flag_Status, 'Check SOAP safety status'),
-          complaint: 'See linked SOAP draft',
-          action: clean(r.Review_Status, 'Pending doctor review'),
-          linkedReports: [r],
-          linkedDoctorRows: [],
-        });
-      } else {
-        map.get(id)!.linkedReports.push(r);
-      }
-    }
-
-    const dupIds = Array.from(idCounts.entries())
-      .filter(([, count]) => count > 1)
-      .map(([id]) => id);
-
-    return { unified: Array.from(map.values()), duplicates: dupIds };
-  }, [patients, doctors, reports]);
+  const registry = useMemo(
+    () => buildUnifiedPatientRegistry(patients, doctors, reports),
+    [patients, doctors, reports]
+  );
+  const { unified, counts: registryCounts, duplicates: duplicateSummary } = registry;
+  const duplicates = duplicateSummary.all;
+  // Keeps explicit compatibility note: Doctor Form rows map "Primary working diagnosis" via patientRegistry.ts
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -233,7 +148,9 @@ export function PatientsView({
           p.id.toLowerCase().includes(q) ||
           p.diagnosis.toLowerCase().includes(q) ||
           p.region.toLowerCase().includes(q) ||
-          p.redFlagDetails.toLowerCase().includes(q)
+          p.redFlagDetails.toLowerCase().includes(q) ||
+          p.sources.some((s) => s.toLowerCase().includes(q)) ||
+          p.duplicateReasons.some((d) => d.toLowerCase().includes(q))
         );
       })
       .sort((a, b) => {
@@ -243,8 +160,12 @@ export function PatientsView({
       });
   }, [unified, query, riskFilter, sortBy]);
 
+  const selectedNorm = normalizePatientId(selectedId);
   const selected =
-    unified.find((p) => p.id === selectedId) || filtered[0] || unified[0] || null;
+    (selectedNorm ? unified.find((p) => p.normalizedId === selectedNorm) : undefined) ||
+    filtered[0] ||
+    unified[0] ||
+    null;
 
   const selectedOverride = selected ? patientOverrides[selected.id] ?? {} : {};
   const selectedAppts = selected ? appointments.filter((a) => a.caseId === selected.id) : [];
@@ -324,10 +245,21 @@ export function PatientsView({
       </div>
 
       {registryTab === 'local' ? (
-        <LocalPatientsPanel onOpenPrescriptions={onOpenPrescriptions} />
+        <LocalPatientsPanel initialSelectedId={initialLocalPatientId} onOpenPrescriptions={onOpenPrescriptions} />
       ) : (
         <>
-      {onCaseCreated && (
+      {apiUnavailable && (
+        <div role="status" className="flex items-start gap-2.5 rounded-xl border border-amber-200 bg-amber-50 p-3.5 text-xs leading-5 text-amber-900 dark:border-amber-900/70 dark:bg-amber-950/30 dark:text-amber-200">
+          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+          <span>
+            {isAr
+              ? 'تعذّر الاتصال بخادم Google Sheets حاليًا. سجل المرضى المحلي يبقى متاحًا بالكامل للعمل دون اتصال.'
+              : 'Google Sheets API is currently unavailable. Local Bilingual Patients remain fully accessible offline.'}
+          </span>
+        </div>
+      )}
+
+      {!apiUnavailable && onCaseCreated && (
         <AddCasePanel
           onCaseCreated={async (created) => {
             await onCaseCreated();
@@ -344,18 +276,73 @@ export function PatientsView({
         </div>
       )}
 
-      {duplicates.length > 0 && (
-        <div className="flex items-start gap-2.5 rounded-xl border border-rose-200 bg-rose-50 p-3.5 text-xs leading-5 text-rose-900 dark:border-rose-900/70 dark:bg-rose-950/30 dark:text-rose-200">
-          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
-          <span>
-            <b>{isAr ? 'تم اكتشاف معرّفات مكررة:' : 'Duplicate IDs detected:'}</b>{' '}
-            {duplicates.join(', ')}.{' '}
+      {(duplicates.length > 0 || duplicateSummary.casingConflicts.length > 0) && (
+        <div
+          role="alert"
+          className="space-y-1.5 rounded-xl border border-rose-200 bg-rose-50 p-3.5 text-xs leading-5 text-rose-900 dark:border-rose-900/70 dark:bg-rose-950/30 dark:text-rose-200"
+        >
+          <div className="flex items-center gap-2 font-bold">
+            <AlertTriangle className="h-4 w-4 shrink-0" />
+            <span>
+              {isAr
+                ? `تم اكتشاف سجلات مكررة عبر المصادر (${duplicates.length + duplicateSummary.casingConflicts.length})`
+                : `Duplicate / conflicting IDs detected across sources (${duplicates.length + duplicateSummary.casingConflicts.length})`}
+            </span>
+          </div>
+          <ul className="list-disc space-y-1 ps-5 text-[11px]">
+            {duplicates.map((dup) => (
+              <li key={`${dup.source}-${dup.normalizedId}`}>
+                <button
+                  type="button"
+                  onClick={() => setSelectedId(dup.displayId)}
+                  className="font-mono font-bold underline decoration-rose-400 underline-offset-2 hover:text-rose-700 dark:hover:text-rose-100"
+                >
+                  {dup.displayId}
+                </button>{' '}
+                <span>
+                  — {dup.source}: {dup.count} rows
+                  {dup.rowNumbers.length > 0 ? ` (rows ${dup.rowNumbers.join(', ')})` : ''}
+                  {dup.reportIds.length > 0 ? ` · ${dup.reportIds.join(', ')}` : ''}
+                  {dup.hasCasingMismatch ? ` · ID casing mismatch (${dup.rawIds.join(' / ')})` : ''}
+                </span>
+              </li>
+            ))}
+            {duplicateSummary.casingConflicts.map((c) => (
+              <li key={`casing-${c.normalizedId}`}>
+                <span className="font-mono font-bold">{c.rawIds.join(' / ')}</span> — cross-source casing/whitespace mismatch
+              </li>
+            ))}
+          </ul>
+          <p className="text-[11px] opacity-85">
             {isAr
-              ? 'يرجى التحقق من سجل الحالات لمنع تكرار الملفات.'
-              : 'Review the source worksheet to maintain unique patient identifiers.'}
-          </span>
+              ? 'لا يتم حذف أي صف مكرر تلقائيًا؛ جميع الصفوف المرتبطة ظاهرة في تبويب السجلات.'
+              : 'No duplicate rows are silently discarded — all linked source rows remain visible inside each patient record.'}
+          </p>
         </div>
       )}
+
+      {/* Transparent source breakdown */}
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-[11px] text-slate-600 dark:border-slate-800 dark:bg-[#0d1829] dark:text-slate-300">
+        <span className="font-bold text-slate-900 dark:text-white">
+          {isAr ? `إجمالي المعرّفات الفريدة: ${registryCounts.totalUnique}` : `Unique IDs: ${registryCounts.totalUnique}`}
+        </span>
+        <span>
+          {isAr ? `قاعدة الحالات: ${registryCounts.casesRows}` : `Cases DB: ${registryCounts.casesRows} rows (${registryCounts.casesUnique} unique)`}
+        </span>
+        <span>
+          {isAr ? `نموذج الطبيب: ${registryCounts.doctorsRows}` : `Doctor Form: ${registryCounts.doctorsRows} rows (${registryCounts.doctorsUnique} unique)`}
+        </span>
+        <span>
+          {isAr
+            ? `تقارير SOAP: ${registryCounts.reportsRows} (${registryCounts.reportsUniqueCases} حالات)`
+            : `SOAP Reports: ${registryCounts.reportsRows} rows (${registryCounts.reportsUniqueCases} cases)`}
+        </span>
+        {registryCounts.overlapCount === 0 && (registryCounts.casesRows > 0 && registryCounts.doctorsRows > 0) && (
+          <span className="font-medium text-amber-700 dark:text-amber-300">
+            {isAr ? 'لا توجد معرّفات مشتركة بين قاعدة الحالات ونموذج الطبيب' : '0 overlapping IDs between Cases DB & Doctor Form'}
+          </span>
+        )}
+      </div>
 
       <div className="grid gap-5 xl:grid-cols-[340px_minmax(0,1fr)]">
         {/* Patient list sidebar */}
@@ -400,7 +387,7 @@ export function PatientsView({
                 <p className="py-6 text-center text-xs text-slate-500">{t.common.noRecords}</p>
               ) : (
                 filtered.map((p) => {
-                  const active = selected?.id === p.id;
+                  const active = selected?.normalizedId === p.normalizedId;
                   return (
                     <button
                       key={p.id}
@@ -441,6 +428,14 @@ export function PatientsView({
                             <span>·</span>
                             <span className="text-teal-700 dark:text-teal-400">
                               {p.linkedReports.length} SOAP
+                            </span>
+                          </>
+                        )}
+                        {p.hasDuplicateRecord && (
+                          <>
+                            <span>·</span>
+                            <span className="font-semibold text-amber-700 dark:text-amber-300">
+                              {isAr ? 'مكرر' : 'Dup'}
                             </span>
                           </>
                         )}
@@ -616,7 +611,7 @@ export function PatientsView({
                       </div>
 
                       {editing ? (
-                        <div className="grid gap-3 sm:grid-cols-2">
+                                            <div className="grid gap-3 sm:grid-cols-2">
                           {(
                             [
                               ['contactPhone', isAr ? 'هاتف التواصل (تجريبي)' : 'Contact phone (synthetic)'],
@@ -849,9 +844,9 @@ export function PatientsView({
                         </p>
                       ) : (
                         <div className="space-y-2">
-                          {selected.linkedReports.map((r) => (
+                          {selected.linkedReports.map((r, rIdx) => (
                             <button
-                              key={r.Report_ID}
+                              key={`${String(r.Report_ID ?? 'soap')}-${r._row ?? rIdx}`}
                               type="button"
                               onClick={() => onOpenReport(clean(r.Report_ID))}
                               className="flex w-full items-center justify-between gap-2 rounded-xl border border-slate-200 p-3 text-start text-xs transition hover:border-teal-500 dark:border-slate-800"
@@ -859,6 +854,11 @@ export function PatientsView({
                               <div>
                                 <div className="font-semibold text-slate-900 dark:text-white">
                                   {clean(r.Report_ID)}
+                                  {typeof r._row === 'number' && (
+                                    <span className="ms-1.5 text-[10px] font-normal text-slate-400">
+                                      (Row {r._row})
+                                    </span>
+                                  )}
                                 </div>
                                 <div className="text-[11px] text-slate-500">{clean(r.Review_Status)}</div>
                               </div>
@@ -870,6 +870,54 @@ export function PatientsView({
                         </div>
                       )}
                     </div>
+
+                    {selected.hasDuplicateRecord && (
+                      <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-[11px] text-amber-900 dark:border-amber-900/70 dark:bg-amber-950/30 dark:text-amber-200">
+                        <b>{isAr ? 'ملاحظة تكرار:' : 'Duplicate / conflict note:'}</b>{' '}
+                        {selected.duplicateReasons.join(' · ')}
+                      </div>
+                    )}
+
+                    {selected.linkedCaseRows.length > 1 && (
+                      <div>
+                        <h4 className="mb-2 text-xs font-bold text-slate-700 dark:text-slate-200">
+                          {isAr ? 'صفوف قاعدة الحالات المرتبطة' : 'Linked Cases DB Rows'} ({selected.linkedCaseRows.length})
+                        </h4>
+                        <div className="space-y-1.5">
+                          {selected.linkedCaseRows.map((row, idx) => (
+                            <div
+                              key={`case-${row._row ?? idx}`}
+                              className="rounded-xl border border-slate-200 p-2.5 text-[11px] dark:border-slate-800"
+                            >
+                              <span className="font-mono font-semibold">Row {row._row ?? idx + 1}</span>
+                              {' · '}{clean(row['Visit Date'] || row.Visit_Date, '—')}
+                              {' · '}{clean(row.Diagnosis || row.Primary_Diagnosis, 'Unspecified')}
+                              {' · Red flag: '}{clean(row['Red Flag Status'] || row.Red_Flag_Status, '—')}
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
+                    {selected.linkedDoctorRows.length > 0 && (
+                      <div>
+                        <h4 className="mb-2 text-xs font-bold text-slate-700 dark:text-slate-200">
+                          {isAr ? 'صفوف نموذج الطبيب المرتبطة' : 'Linked Doctor Form Rows'} ({selected.linkedDoctorRows.length})
+                        </h4>
+                        <div className="space-y-1.5">
+                          {selected.linkedDoctorRows.map((row, idx) => (
+                            <div
+                              key={`doc-${row._row ?? idx}`}
+                              className="rounded-xl border border-slate-200 p-2.5 text-[11px] dark:border-slate-800"
+                            >
+                              <span className="font-mono font-semibold">Row {row._row ?? idx + 1}</span>
+                              {' · '}{clean(row['Encounter date'] || row.Encounter_Date || row.Timestamp, '—')}
+                              {' · '}{clean(row['Primary working diagnosis'] || row.Working_Diagnosis || row.Diagnosis, 'See Doctor_Responses')}
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
 
                     <div className="grid gap-3 sm:grid-cols-2">
                       <button
