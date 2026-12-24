@@ -35,6 +35,8 @@ Shareable academic prototype dashboard backed by server-side Google Sheets acces
 - [Implementation plan and validation gates](docs/IMPLEMENTATION_PLAN.md)
 - [Data dictionary and KPI audit](docs/DATA_DICTIONARY_AND_KPI_AUDIT.md)
 - [KEC 13 safety and privacy plan](docs/KEC13_SAFETY_AND_PRIVACY_PLAN.md)
+- [One-page safety statement](docs/SAFETY_STATEMENT.md)
+- [Workflow diagram](docs/WORKFLOW_DIAGRAM.md)
 - [Bias, rare-case privacy and incident tests](docs/BIAS_PRIVACY_INCIDENT_TESTS.md)
 - [SOAP and referral data contract](docs/REPORT_AND_REFERRAL_DATA_CONTRACT.md)
 - [Digest subscription design](docs/SUBSCRIPTION_AND_DIGEST_DESIGN.md)
