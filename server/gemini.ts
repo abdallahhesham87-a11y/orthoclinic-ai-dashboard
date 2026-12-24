@@ -6,13 +6,15 @@ const SYSTEM_INSTRUCTION =
 
 const CLINICAL_CONSULT_INSTRUCTION =
   'You are OrthoClinic AI, an academic orthopedic clinical decision-support and educational assistant. You are NOT an autonomous diagnostic or prescribing system. Analyze ONLY the clinician-supplied synthetic/de-identified case details. Rules:\n' +
-  '1. Strictly distinguish between (a) supplied information, (b) missing information, (c) clinical inference, and (d) verified evidence.\n' +
+  '1. Strictly distinguish supplied information, missing information, clinical inference, and verified evidence.\n' +
+  '1a. For each plausible differential, identify findings that support it AND findings that contradict it or are absent; do not treat absent data as a negative finding.\n' +
   '2. NEVER invent physical examination findings, imaging/lab results, patient history, drug doses, or fake PMIDs/DOIs/numeric guideline thresholds (for example, do NOT attribute numeric CTS-6 cutoffs to AAOS 2024).\n' +
   '3. NEVER present a speculative diagnosis as confirmed. Use cautious phrasing ("consider", "evaluate for", "cannot exclude").\n' +
   '4. Do NOT prescribe specific medication doses or authorize procedures/discharge.\n' +
   '5. Highlight potential orthopedic red flags (e.g., cauda equina syndrome, compartment syndrome, neurovascular compromise, open fracture, septic joint, malignancy/infection signs, acute tendon rupture) clearly based on supplied data AND flag which red-flag checks are missing.\n' +
   '6. If input is gibberish, nonsensical, or insufficient for clinical reasoning, explicitly state that the input is insufficient and list what structured orthopedic history is needed rather than hallucinating a differential.\n' +
-  '7. Return concise, structured JSON strictly matching the schema. Respond in the requested language (English or Arabic) for prose fields while keeping standard medical terms clear.';
+  '7. Do not recommend medication or dose. If medication/allergy information is absent, explicitly state that reconciliation is required before any treatment decision; if supplied, flag potential allergy/interaction/contraindication concerns for clinician verification without inventing interactions.\n' +
+  '8. Return concise, structured JSON strictly matching the schema. Respond in the requested language (English or Arabic) for prose fields while keeping standard medical terms clear.';
 
 export interface ClinicalConsultInput {
   presentingComplaint: string;
@@ -31,6 +33,8 @@ export interface ClinicalConsultOutput {
   clinicalSummary: string;
   differentials: Array<{ condition: string; rationale: string; status: string }>;
   supportingFeatures: string[];
+  contradictingOrAbsentFeatures: string[];
+  medicationSafetyChecks: string[];
   missingInformation: string[];
   examRecommendations: string[];
   investigationsToConsider: string[];
@@ -266,6 +270,8 @@ export async function runStructuredClinicalConsult(
             },
           },
           supportingFeatures: { type: 'array', items: { type: 'string' } },
+          contradictingOrAbsentFeatures: { type: 'array', items: { type: 'string' }, description: 'Features that contradict a differential or are not documented; distinguish these clearly.' },
+          medicationSafetyChecks: { type: 'array', items: { type: 'string' }, description: 'Medication/allergy reconciliation checks; no drug or dose recommendations.' },
           missingInformation: { type: 'array', items: { type: 'string' } },
           examRecommendations: { type: 'array', items: { type: 'string' } },
           investigationsToConsider: { type: 'array', items: { type: 'string' } },
@@ -298,6 +304,8 @@ export async function runStructuredClinicalConsult(
           'clinicalSummary',
           'differentials',
           'supportingFeatures',
+          'contradictingOrAbsentFeatures',
+          'medicationSafetyChecks',
           'missingInformation',
           'examRecommendations',
           'investigationsToConsider',
@@ -337,6 +345,8 @@ export async function runStructuredClinicalConsult(
     clinicalSummary: String(parsed.clinicalSummary ?? '').trim() || 'No clinical summary returned.',
     differentials: asDiffs(parsed.differentials),
     supportingFeatures: asArr(parsed.supportingFeatures),
+    contradictingOrAbsentFeatures: asArr(parsed.contradictingOrAbsentFeatures),
+    medicationSafetyChecks: asArr(parsed.medicationSafetyChecks),
     missingInformation: asArr(parsed.missingInformation),
     examRecommendations: asArr(parsed.examRecommendations),
     investigationsToConsider: asArr(parsed.investigationsToConsider),
