@@ -42,3 +42,11 @@ Build and lint/typecheck pass; no secrets committed; synthetic data only; KPI ca
 - Verify Phase 1 evidence source links and clinical localization with qualified reviewers; preserve historical score and do not invent raw outputs.
 
 No published workflow has been changed. No draft has been published. No merge or deployment has occurred.
+
+
+### Latest validation update
+- GitHub Actions run #26 completed the TypeScript check, synthetic bias/privacy fixture tests, and Vite production build successfully.
+- The first fixture test run correctly caught that the measurement-bias pair varied two fields; the fixture was corrected so only the pain-score field differs. The subsequent run passed.
+- SOAP draft dry-run now returns a preview of the source-bound referral draft for ORTHO-003 without invoking AI or writing/sending anything.
+- Daily Digest remains blocked because the external workbook is shared with the connected account but is not resolving through the Google Sheets connector's worksheet lookup. The connector's Drive selector exposes only My Google Drive. Add a shortcut to the shared workbook in My Drive (or make a copy there), then rerun the digest dry-run.
+- The corrected KPI definitions remain in documentation only; the live KPI_Definitions worksheet has not been changed.
