@@ -746,7 +746,7 @@ export function ConsultationView({ onOpenPrescriptions }: ConsultationViewProps)
                       {(result.contradictingOrAbsentFeatures ?? []).map((x, i) => <li key={i}>{x}</li>)}
                     </ul>
                   </Panel>
-                  <Panel title={`3B. ${isAr ? 'مراجعة الأدوية والحساسية' : 'Medication & Allergy Safety Checks'}'}>
+                  <Panel title={`3B. ${isAr ? 'مراجعة الأدوية والحساسية' : 'Medication & Allergy Safety Checks'}>
                     <ul className="list-disc space-y-1.5 ps-4 text-xs leading-5 text-amber-900 dark:text-amber-200">
                       {(result.medicationSafetyChecks ?? []).map((x, i) => <li key={i}>{x}</li>)}
                     </ul>
