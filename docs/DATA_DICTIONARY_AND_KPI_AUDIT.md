@@ -17,7 +17,7 @@ The external Cases workbook was audited with 43 populated synthetic records, 43 
 | Trauma flag | — | Not present as a separate audited field |
 | Anatomical region | — | Not present as a separate audited field |
 
-Column positions are an audit snapshot. Before changing formulas, confirm row-1 headers in the connected workbook. The Zapier Sheets connector can find the external workbook in Drive but its Sheets read action currently returns `Requested entity was not found`; do not claim a successful live refresh until this is resolved.
+Column positions are an audit snapshot. Before changing formulas, confirm row-1 headers in the connected workbook. The Zapier Drive connector can find the external workbook and reports the connected account has writer access. However, the Sheets connector's Drive selector currently exposes only `My Google Drive`; its worksheet lookup for the shared workbook fails with `Requested entity was not found`. The likely integration fix is to add a shortcut to the shared workbook in the connected account's My Drive (or make a copy there), then retest the worksheet selector and dry-run. Do not claim a successful live refresh until this is resolved.
 
 ## Corrected KPI specification
 
