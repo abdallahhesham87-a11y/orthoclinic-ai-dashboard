@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   Area,
   AreaChart,
@@ -167,10 +167,25 @@ export function OverviewView({
     });
   }, [patients, diagnosisFilter, sexFilter, severityFilter, ageGroupFilter, redFlagFilter]);
 
-  const redFlagPatients = useMemo(
-    () => filteredPatients.filter(isRedFlagRow),
-    [filteredPatients]
-  );
+  const redFlagPatients = useMemo(() => {
+    const parseDateMs = (row: SheetRow): number => {
+      const raw = String(row['Visit Date'] ?? row.Visit_Date ?? row.Encounter_Date ?? '').trim();
+      const t = raw ? Date.parse(raw) : Number.NaN;
+      return Number.isNaN(t) ? 0 : t;
+    };
+    return filteredPatients
+      .filter(isRedFlagRow)
+      .slice()
+      .sort((a, b) => {
+        const dt = parseDateMs(b) - parseDateMs(a);
+        if (dt !== 0) return dt;
+        const rowDiff = (Number(b._row) || 0) - (Number(a._row) || 0);
+        if (rowDiff !== 0) return rowDiff;
+        return String(b['Patient ID'] ?? b.Case_ID ?? '').localeCompare(
+          String(a['Patient ID'] ?? a.Case_ID ?? '')
+        );
+      });
+  }, [filteredPatients]);
 
   const searchedRedFlags = useMemo(() => {
     const q = tableSearch.trim().toLowerCase();
@@ -184,7 +199,14 @@ export function OverviewView({
     );
   }, [redFlagPatients, tableSearch]);
 
-  const totalPages = Math.max(1, Math.ceil(searchedRedFlags.length / PAGE_SIZE));
+  const newestRedFlagKey = String(
+    redFlagPatients[0]?.['Patient ID'] ?? redFlagPatients[0]?.Case_ID ?? ''
+  );
+  useEffect(() => {
+    setPage(0);
+  }, [newestRedFlagKey, redFlagPatients.length]);
+
+    const totalPages = Math.max(1, Math.ceil(searchedRedFlags.length / PAGE_SIZE));
   const safePage = Math.min(page, totalPages - 1);
   const pageStart = safePage * PAGE_SIZE;
   const pageRows = searchedRedFlags.slice(pageStart, pageStart + PAGE_SIZE);

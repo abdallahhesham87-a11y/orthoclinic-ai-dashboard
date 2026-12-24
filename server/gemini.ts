@@ -356,3 +356,186 @@ export async function runStructuredClinicalConsult(
       'AI-generated educational clinical support only. Not a diagnosis, triage order, or prescription. Clinician verification is mandatory.',
   };
 }
+
+
+const REPORT_IMAGE_INSTRUCTION =
+  'You are OrthoClinic AI, an academic orthopedic documentation assistant that extracts structured summaries from de-identified bloodwork/lab or radiological report images. ' +
+  'CRITICAL PRIVACY & SAFETY RULES:\n' +
+  '1. NEVER output or repeat any patient-identifiable information visible in the image (do NOT include patient names, national IDs, MRNs, phone numbers, emails, addresses, dates of birth, or physician signatures). Replace any detected identifiers with "[REDACTED]".\n' +
+  '2. ONLY extract values, units, reference ranges, or impression lines that are clearly legible in the image. NEVER guess, invent, or fill in blurry/cropped/missing values.\n' +
+  '3. If the image is unreadable, unrelated to bloodwork/radiology, or too blurry to read reliably, set reportType to "unreadable", explain clearly in imageQualityNote and summary, and return empty keyFindings/abnormalFlags arrays.\n' +
+  '4. For bloodwork: extract legible test names, reported values with units, reference ranges if shown, and flag status strictly based on markers printed on the report (e.g., High, Low, Normal, Unclear).\n' +
+  '5. For radiology (X-ray, MRI, CT, ultrasound report text or film): summarize only what is written/clearly visible without making a definitive diagnosis or recommending surgery/medication doses.\n' +
+  '6. Do NOT diagnose, prescribe, dose medications, or issue autonomous triage orders. Clearly mark output as requiring clinician verification.\n' +
+  '7. Return concise structured JSON strictly matching the schema. Respond in the requested language while preserving standard medical abbreviations/units.';
+
+export type ReportImageCategory = 'auto' | 'bloodwork' | 'radiology';
+export type AllowedReportImageMime = 'image/jpeg' | 'image/png' | 'image/webp';
+
+export interface AnalyzedReportFinding {
+  parameter: string;
+  value: string;
+  referenceRange: string;
+  status: string;
+  note: string;
+}
+
+export interface AnalyzeReportImageInput {
+  imageBase64: string;
+  mimeType: AllowedReportImageMime;
+  reportCategory: ReportImageCategory;
+  language: 'en' | 'ar';
+}
+
+export interface AnalyzeReportImageOutput {
+  reportType: 'bloodwork' | 'radiology' | 'other' | 'unreadable';
+  documentTitle: string;
+  summary: string;
+  keyFindings: AnalyzedReportFinding[];
+  abnormalFlags: string[];
+  suggestedQuestionsForClinician: string[];
+  imageQualityNote: string;
+  limitations: string;
+  safetyNotice: string;
+  analyzedAt: string;
+}
+
+export async function analyzeReportImage(
+  input: AnalyzeReportImageInput
+): Promise<AnalyzeReportImageOutput> {
+  const ai = getGeminiClient();
+  const model = resolveGeminiModel();
+  const langLabel =
+    input.language === 'ar'
+      ? 'Arabic (keep numeric values, lab abbreviations, and units accurate in standard format)'
+      : 'English';
+
+  const categoryHint =
+    input.reportCategory === 'bloodwork'
+      ? 'User indicated this is likely a bloodwork/laboratory report.'
+      : input.reportCategory === 'radiology'
+        ? 'User indicated this is likely a radiological report (X-ray, MRI, CT, or ultrasound).'
+        : 'Auto-detect whether this image is bloodwork/laboratory, radiology, other clinical document, or unreadable.';
+
+  const interaction = await ai.interactions.create({
+    model,
+    system_instruction: REPORT_IMAGE_INSTRUCTION,
+    store: false,
+    ...(supportsThinkingLevel(model) ? { generation_config: { thinking_level: 'low' } } : {}),
+    input: [
+      {
+        type: 'image',
+        mime_type: input.mimeType,
+        data: input.imageBase64,
+      },
+      {
+        type: 'text',
+        text: `Analyze this uploaded clinical report image and return structured JSON in ${langLabel}. ${categoryHint} Strictly omit any patient-identifying text visible in the image (use "[REDACTED]" if needed). Do not invent unreadable values.`,
+      },
+    ],
+    response_format: {
+      type: 'text',
+      mime_type: 'application/json',
+      schema: {
+        type: 'object',
+        properties: {
+          reportType: {
+            type: 'string',
+            enum: ['bloodwork', 'radiology', 'other', 'unreadable'],
+            description: 'Detected document category.',
+          },
+          documentTitle: {
+            type: 'string',
+            description: 'Short de-identified title (e.g., "Complete Blood Count" or "Knee MRI Report").',
+          },
+          summary: {
+            type: 'string',
+            description: 'Concise factual summary of clearly legible findings only, without any PII.',
+          },
+          keyFindings: {
+            type: 'array',
+            items: {
+              type: 'object',
+              properties: {
+                parameter: { type: 'string' },
+                value: { type: 'string' },
+                referenceRange: { type: 'string' },
+                status: { type: 'string' },
+                note: { type: 'string' },
+              },
+              required: ['parameter', 'value', 'referenceRange', 'status', 'note'],
+            },
+          },
+          abnormalFlags: {
+            type: 'array',
+            items: { type: 'string' },
+          },
+          suggestedQuestionsForClinician: {
+            type: 'array',
+            items: { type: 'string' },
+          },
+          imageQualityNote: { type: 'string' },
+          limitations: { type: 'string' },
+          safetyNotice: { type: 'string' },
+        },
+        required: [
+          'reportType',
+          'documentTitle',
+          'summary',
+          'keyFindings',
+          'abnormalFlags',
+          'suggestedQuestionsForClinician',
+          'imageQualityNote',
+          'limitations',
+          'safetyNotice',
+        ],
+      },
+    },
+  });
+
+  const rawText = interaction.output_text?.trim() || '';
+  if (!rawText) {
+    throw new Error('Empty response received from Gemini report image analyzer.');
+  }
+
+  const parsed = JSON.parse(rawText) as Partial<AnalyzeReportImageOutput>;
+  const allowedTypes = new Set(['bloodwork', 'radiology', 'other', 'unreadable']);
+  const reportType = allowedTypes.has(String(parsed.reportType))
+    ? (String(parsed.reportType) as AnalyzeReportImageOutput['reportType'])
+    : 'other';
+
+  const asArr = (val: unknown): string[] =>
+    Array.isArray(val) ? val.map((x) => String(x ?? '').trim()).filter(Boolean) : [];
+  const asFindings = (val: unknown): AnalyzedReportFinding[] =>
+    Array.isArray(val)
+      ? val
+          .map((item) => {
+            const obj = (item ?? {}) as Record<string, unknown>;
+            return {
+              parameter: String(obj.parameter ?? '').trim(),
+              value: String(obj.value ?? '').trim(),
+              referenceRange: String(obj.referenceRange ?? '').trim(),
+              status: String(obj.status ?? 'Unspecified').trim(),
+              note: String(obj.note ?? '').trim(),
+            };
+          })
+          .filter((f) => f.parameter || f.value)
+      : [];
+
+  return {
+    reportType,
+    documentTitle: String(parsed.documentTitle ?? '').trim() || 'De-identified Report Scan',
+    summary: String(parsed.summary ?? '').trim() || 'No legible summary could be extracted.',
+    keyFindings: asFindings(parsed.keyFindings),
+    abnormalFlags: asArr(parsed.abnormalFlags),
+    suggestedQuestionsForClinician: asArr(parsed.suggestedQuestionsForClinician),
+    imageQualityNote: String(parsed.imageQualityNote ?? '').trim() || 'Image clarity should be checked against the original document.',
+    limitations:
+      String(parsed.limitations ?? '').trim() ||
+      'AI-assisted extraction may miss or misread characters. Always verify every value against the original lab or radiology report.',
+    safetyNotice:
+      String(parsed.safetyNotice ?? '').trim() ||
+      'HOLD — Academic documentation aid only. Not a diagnosis or treatment order. Clinician verification required.',
+    analyzedAt: new Date().toISOString(),
+  };
+}

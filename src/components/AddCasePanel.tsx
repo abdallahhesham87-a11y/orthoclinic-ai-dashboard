@@ -11,7 +11,7 @@ import { createCase, type CreateCaseInput, type CreateCaseResponse } from '../li
 import { Panel } from './ClinicUI';
 
 interface AddCasePanelProps {
-  onCaseCreated: (created: CreateCaseResponse) => Promise<void> | void;
+  onCaseCreated: (created: CreateCaseResponse, input: CreateCaseInput) => Promise<void> | void;
 }
 
 const MOCK_RED_FLAG_SCENARIOS = [
@@ -118,7 +118,7 @@ export function AddCasePanel({ onCaseCreated }: AddCasePanelProps) {
     try {
       const created = await createCase(payload);
       setLastCreated(created);
-      await onCaseCreated(created);
+      await onCaseCreated(created, payload);
       if (mode === 'manual') {
         setDiagnosis('');
         setMainComplaint('');

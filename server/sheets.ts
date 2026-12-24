@@ -876,7 +876,7 @@ export async function createSyntheticCase(
 export function validateSubscriptionInput(
   raw: unknown,
   requireConsent = true
-): { email: string; consent: boolean } {
+): { email: string; consent: boolean; criticalRedFlagAlerts: boolean } {
   if (!raw || typeof raw !== 'object') {
     throw new ValidationError('Request body must be a valid JSON object.', 400);
   }
@@ -896,7 +896,11 @@ export function validateSubscriptionInput(
       400
     );
   }
-  return { email, consent };
+  const criticalRedFlagAlerts =
+    typeof input.criticalRedFlagAlerts === 'boolean'
+      ? input.criticalRedFlagAlerts
+      : consent;
+  return { email, consent, criticalRedFlagAlerts };
 }
 
 export function buildSubscriptionRowValues(
@@ -906,6 +910,7 @@ export function buildSubscriptionRowValues(
     email: string;
     status: 'SUBSCRIBED' | 'UNSUBSCRIBED';
     consented: boolean;
+    criticalRedFlagAlerts?: boolean;
     subscribedAt: string;
     unsubscribedAt: string;
     updatedAt: string;
@@ -929,14 +934,18 @@ export function buildSubscriptionRowValues(
     } else if (h === 'status' || h === 'subscription_status') {
       out.push(params.status);
     } else if (
+      h === 'critical_red_flag_alerts' ||
+      h === 'red_flag_alerts' ||
+      h === 'alerts_enabled'
+    ) {
+      const alertsOn = params.criticalRedFlagAlerts ?? params.consented;
+      out.push(params.status === 'SUBSCRIBED' && params.consented && alertsOn ? 'YES' : 'NO');
+    } else if (
       h === 'consent' ||
       h === 'consented' ||
       h === 'explicit_consent' ||
       h === 'daily_enabled' ||
-      h === 'weekly_enabled' ||
-      h === 'critical_red_flag_alerts' ||
-      h === 'red_flag_alerts' ||
-      h === 'alerts_enabled'
+      h === 'weekly_enabled'
     ) {
       out.push(params.status === 'SUBSCRIBED' && params.consented ? 'YES' : 'NO');
     } else if (h === 'verified_at') {
@@ -982,7 +991,7 @@ export async function upsertEmailSubscription(
     now?: Date;
   }
 ): Promise<SubscriptionResult> {
-  const { email, consent } = validateSubscriptionInput(rawInput, true);
+  const { email, consent, criticalRedFlagAlerts } = validateSubscriptionInput(rawInput, true);
   const spreadsheetId = deps?.mainSheetId ?? MAIN_SHEET_ID;
   let result: SubscriptionResult | null = null;
 
@@ -1033,6 +1042,7 @@ export async function upsertEmailSubscription(
       email,
       status: 'SUBSCRIBED',
       consented: consent,
+      criticalRedFlagAlerts,
       subscribedAt: nowIso,
       unsubscribedAt: '',
       updatedAt: nowIso,

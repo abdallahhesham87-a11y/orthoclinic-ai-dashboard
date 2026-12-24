@@ -4,6 +4,7 @@ import {
   fetchSheetMeta,
   isServiceAccountConfigured,
 } from '../server/sheets.ts';
+import { isGmailOAuthClientConfigured, isGmailOAuthConfigured } from '../server/gmail.ts';
 import { isEmailDeliveryConfigured, resolveOwnerEmail } from '../server/notifications.ts';
 import { isRedFlagWebhookConfigured } from '../server/webhook.ts';
 
@@ -42,6 +43,8 @@ export default async function handler(req: VercelLikeReq, res: VercelLikeRes) {
     redFlagWebhookConfigured: isRedFlagWebhookConfigured(),
     ownerEmailConfigured: Boolean(resolveOwnerEmail()),
     emailDeliveryConfigured: isEmailDeliveryConfigured(),
+    gmailOAuthConfigured: isGmailOAuthConfigured(),
+    gmailOAuthClientConfigured: isGmailOAuthClientConfigured(),
     casesTab: CASES_TAB,
   });
 }

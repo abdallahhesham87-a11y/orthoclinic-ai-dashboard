@@ -20,6 +20,10 @@ import {
   upsertEmailSubscription,
   ValidationError,
 } from './server/sheets.ts';
+import gmailOAuthStartHandler from './api/gmail/oauth/start.ts';
+import gmailOAuthCallbackHandler from './api/gmail/oauth/callback.ts';
+import analyzeReportImageHandler from './api/analyze-report-image.ts';
+import { isGmailOAuthClientConfigured, isGmailOAuthConfigured } from './server/gmail.ts';
 import {
   dispatchRedFlagNotification,
   isEmailDeliveryConfigured,
@@ -81,7 +85,12 @@ function sendKnownError(res: Response, err: unknown, fallbackMessage: string) {
 async function startServer() {
   const app = express();
   app.set('trust proxy', 1);
-  app.use(express.json({ limit: '64kb' }));
+  const defaultJson = express.json({ limit: '64kb' });
+  const imageJson = express.json({ limit: '8mb' });
+  app.use((req, res, next) => {
+    if (req.path === '/api/analyze-report-image') return next();
+    return defaultJson(req, res, next);
+  });
 
   app.get('/api/health', async (_req: Request, res: Response) => {
     const serviceAccountConfigured = isServiceAccountConfigured();
@@ -105,6 +114,8 @@ async function startServer() {
       redFlagWebhookConfigured: isRedFlagWebhookConfigured(),
       ownerEmailConfigured: Boolean(resolveOwnerEmail()),
       emailDeliveryConfigured: isEmailDeliveryConfigured(),
+      gmailOAuthConfigured: isGmailOAuthConfigured(),
+      gmailOAuthClientConfigured: isGmailOAuthClientConfigured(),
       casesTab: CASES_TAB,
     });
   });
@@ -123,6 +134,8 @@ async function startServer() {
     try {
       const bypass = req.query.refresh === '1';
       const data = await fetchDashboardData(bypass);
+      res.set('Cache-Control', 'no-store, no-cache, must-revalidate');
+      res.set('Pragma', 'no-cache');
       res.json(data);
     } catch (err) {
       sendKnownError(res, err, 'Could not load Google Sheets data. Retry or check permissions.');
@@ -210,6 +223,17 @@ async function startServer() {
     }
   });
 
+  app.post('/api/analyze-report-image', imageJson, async (req: Request, res: Response) => {
+    await analyzeReportImageHandler(
+      {
+        method: req.method,
+        body: req.body,
+        headers: req.headers as Record<string, string | string[] | undefined>,
+      },
+      res
+    );
+  });
+
   app.post('/api/signoff', async (req: Request, res: Response) => {
     try {
       const reportId = typeof req.body?.reportId === 'string' ? req.body.reportId : '';
@@ -285,6 +309,28 @@ async function startServer() {
     } catch (err) {
       sendKnownError(res, err, 'Subscription could not be saved.');
     }
+  });
+
+  app.get('/api/gmail/oauth/start', async (req: Request, res: Response) => {
+    await gmailOAuthStartHandler(
+      {
+        method: req.method,
+        headers: req.headers as Record<string, string | string[] | undefined>,
+      },
+      res
+    );
+  });
+
+  app.get(['/api/gmail/oauth/callback', '/api/gmail/oauth/callback/'], async (req: Request, res: Response) => {
+    await gmailOAuthCallbackHandler(
+      {
+        method: req.method,
+        query: req.query as Record<string, string | string[] | undefined>,
+        url: req.originalUrl,
+        headers: req.headers as Record<string, string | string[] | undefined>,
+      },
+      res
+    );
   });
 
   app.get('/api/notifications', async (req: Request, res: Response) => {

@@ -65,12 +65,58 @@ export interface SoapDraftVersion {
   Plan_P: string;
 }
 
+export type ReferralStatus = 'HOLD — Draft' | 'Pending Clinician Review' | 'Ready to Sign (HOLD)' | 'Cancelled';
+export type ReferralUrgency = 'Routine' | 'Priority' | 'Urgent (Clinician Review)';
+
+export interface ReferralRecord {
+  id: string;
+  caseId: string;
+  specialty: string;
+  recipientClinic: string;
+  urgency: ReferralUrgency;
+  status: ReferralStatus;
+  reason: string;
+  clinicalSummary: string;
+  createdBy: string;
+  createdAt: string;
+  updatedAt: string;
+  isSyntheticDemo: true;
+}
+
+export interface PatientReportAttachmentFinding {
+  parameter: string;
+  value: string;
+  referenceRange: string;
+  status: string;
+  note: string;
+}
+
+export interface PatientReportAttachment {
+  id: string;
+  caseId: string;
+  reportType: 'bloodwork' | 'radiology' | 'other' | 'unreadable';
+  documentTitle: string;
+  sourceLabel: string;
+  summary: string;
+  keyFindings: PatientReportAttachmentFinding[];
+  abnormalFlags: string[];
+  suggestedQuestionsForClinician: string[];
+  imageQualityNote: string;
+  limitations: string;
+  safetyNotice: string;
+  attachedAt: string;
+  attachedBy: string;
+  identityPreservedLocally: true;
+}
+
 interface WorkspaceState {
   appointments: AppointmentItem[];
   followUps: FollowUpItem[];
   medications: MedicationScheduleItem[];
   patientOverrides: Record<string, LocalPatientOverrides>;
   soapVersions: Record<string, SoapDraftVersion[]>;
+  referrals: ReferralRecord[];
+  attachments: PatientReportAttachment[];
   readNotificationIds: string[];
   notifPrefs: {
     redFlags: boolean;
@@ -87,6 +133,8 @@ function getDefaultState(): WorkspaceState {
     medications: [],
     patientOverrides: {},
     soapVersions: {},
+    referrals: [],
+    attachments: [],
     readNotificationIds: [],
     notifPrefs: {
       redFlags: true,
@@ -112,6 +160,8 @@ function loadInitialState(): WorkspaceState {
           : {},
       soapVersions:
         parsed.soapVersions && typeof parsed.soapVersions === 'object' ? parsed.soapVersions : {},
+      referrals: Array.isArray(parsed.referrals) ? parsed.referrals : [],
+      attachments: Array.isArray(parsed.attachments) ? parsed.attachments : [],
       readNotificationIds: Array.isArray(parsed.readNotificationIds)
         ? parsed.readNotificationIds
         : [],
@@ -137,6 +187,8 @@ interface WorkspaceContextValue {
   medications: MedicationScheduleItem[];
   patientOverrides: Record<string, LocalPatientOverrides>;
   soapVersions: Record<string, SoapDraftVersion[]>;
+  referrals: ReferralRecord[];
+  attachments: PatientReportAttachment[];
   readNotificationIds: string[];
   notifPrefs: WorkspaceState['notifPrefs'];
   addAppointment: (item: Omit<AppointmentItem, 'id' | 'createdAt'>) => AppointmentItem;
@@ -152,6 +204,15 @@ interface WorkspaceContextValue {
     reportId: string,
     draft: Omit<SoapDraftVersion, 'versionId' | 'savedAt'>
   ) => void;
+  addReferral: (
+    item: Omit<ReferralRecord, 'id' | 'createdAt' | 'updatedAt' | 'isSyntheticDemo'>
+  ) => ReferralRecord;
+  updateReferralStatus: (id: string, status: ReferralStatus) => void;
+  deleteReferral: (id: string) => void;
+  addAttachment: (
+    item: Omit<PatientReportAttachment, 'id' | 'attachedAt' | 'identityPreservedLocally'>
+  ) => PatientReportAttachment;
+  deleteAttachment: (id: string) => void;
   markNotificationRead: (id: string) => void;
   markAllNotificationsRead: (ids: string[]) => void;
   updateNotifPrefs: (patch: Partial<WorkspaceState['notifPrefs']>) => void;
@@ -271,6 +332,51 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
         setState((prev) => ({
           ...prev,
           notifPrefs: { ...prev.notifPrefs, ...patch },
+        })),
+      addReferral: (item) => {
+        const now = new Date().toISOString();
+        const created: ReferralRecord = {
+          ...item,
+          id: uid('REF'),
+          createdAt: now,
+          updatedAt: now,
+          isSyntheticDemo: true,
+        };
+        setState((prev) => ({
+          ...prev,
+          referrals: [created, ...prev.referrals],
+        }));
+        return created;
+      },
+      updateReferralStatus: (id, status) =>
+        setState((prev) => ({
+          ...prev,
+          referrals: prev.referrals.map((r) =>
+            r.id === id ? { ...r, status, updatedAt: new Date().toISOString() } : r
+          ),
+        })),
+      deleteReferral: (id) =>
+        setState((prev) => ({
+          ...prev,
+          referrals: prev.referrals.filter((r) => r.id !== id),
+        })),
+      addAttachment: (item) => {
+        const created: PatientReportAttachment = {
+          ...item,
+          id: uid('ATT'),
+          attachedAt: new Date().toISOString(),
+          identityPreservedLocally: true,
+        };
+        setState((prev) => ({
+          ...prev,
+          attachments: [created, ...prev.attachments],
+        }));
+        return created;
+      },
+      deleteAttachment: (id) =>
+        setState((prev) => ({
+          ...prev,
+          attachments: prev.attachments.filter((a) => a.id !== id),
         })),
       clearLocalWorkspace: () => setState(getDefaultState()),
     }),

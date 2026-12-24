@@ -8,6 +8,10 @@ import {
   type SheetsValueClientLike,
 } from './sheets.ts';
 import {
+  isGmailOAuthConfigured,
+  sendGmailMessage,
+} from './gmail.ts';
+import {
   sendRedFlagWebhook,
   validateWebhookUrl,
   type SendWebhookOptions,
@@ -172,7 +176,7 @@ export interface EmailSendResult {
   status?: number;
   transient?: boolean;
   error?: string;
-  provider?: 'email_webhook' | 'resend' | 'custom';
+  provider?: 'gmail_api' | 'email_webhook' | 'custom';
 }
 
 export type EmailSenderFn = (payload: EmailSendPayload) => Promise<EmailSendResult>;
@@ -265,11 +269,9 @@ export function resolveOwnerEmail(
 export function isEmailDeliveryConfigured(
   env: Record<string, string | undefined> = process.env
 ): boolean {
+  if (isGmailOAuthConfigured(env)) return true;
   const webhookUrl = String(env.ORTHOCLINIC_EMAIL_WEBHOOK_URL ?? '').trim();
-  if (webhookUrl) return true;
-  const resendKey = String(env.RESEND_API_KEY ?? '').trim();
-  const fromEmail = String(env.NOTIFICATION_FROM_EMAIL ?? '').trim();
-  return Boolean(resendKey && fromEmail);
+  return Boolean(webhookUrl);
 }
 
 function defaultDeliveryTracking(): DeliveryTracking {
@@ -540,6 +542,29 @@ export async function sendEmailViaConfiguredProvider(
   const fetchFn = options.fetchImpl ?? globalThis.fetch;
   const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
 
+  // Primary free, direct transport: Gmail API OAuth 2.0 (gmail.send scope only)
+  if (isGmailOAuthConfigured(env)) {
+    const gmailRes = await sendGmailMessage(
+      {
+        to: payload.to,
+        subject: payload.subject,
+        text: payload.text,
+        eventId: payload.eventId,
+        messageIdSeed: hashRecipientEmail(payload.to),
+      },
+      { env, fetchImpl: fetchFn, timeoutMs }
+    );
+    return {
+      attempted: gmailRes.attempted,
+      sent: gmailRes.sent,
+      ...(gmailRes.status !== undefined ? { status: gmailRes.status } : {}),
+      ...(gmailRes.transient !== undefined ? { transient: gmailRes.transient } : {}),
+      ...(gmailRes.error ? { error: gmailRes.error } : {}),
+      provider: 'gmail_api',
+    };
+  }
+
+  // Optional secondary transport: HTTPS Zapier/Gmail catch webhook
   const emailWebhookUrl = String(env.ORTHOCLINIC_EMAIL_WEBHOOK_URL ?? '').trim();
   if (emailWebhookUrl) {
     const validation = validateWebhookUrl(emailWebhookUrl);
@@ -598,54 +623,6 @@ export async function sendEmailViaConfiguredProvider(
         transient: true,
         error: isAbort ? 'email_webhook_timeout' : 'email_webhook_network_error',
         provider: 'email_webhook',
-      };
-    } finally {
-      clearTimeout(timer);
-    }
-  }
-
-  const resendKey = String(env.RESEND_API_KEY ?? '').trim();
-  const fromEmail = String(env.NOTIFICATION_FROM_EMAIL ?? '').trim();
-  if (resendKey && fromEmail) {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), timeoutMs);
-    try {
-      const res = await fetchFn('https://api.resend.com/emails', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${resendKey}`,
-          'Idempotency-Key': `${payload.eventId}:${hashRecipientEmail(payload.to)}`,
-        },
-        body: JSON.stringify({
-          from: fromEmail,
-          to: [payload.to],
-          subject: payload.subject,
-          text: payload.text,
-        }),
-        signal: controller.signal,
-        redirect: 'error',
-      });
-      if (!res.ok) {
-        return {
-          attempted: true,
-          sent: false,
-          status: res.status,
-          transient: res.status === 429 || res.status >= 500,
-          error: `resend_http_${res.status}`,
-          provider: 'resend',
-        };
-      }
-      return { attempted: true, sent: true, status: res.status, provider: 'resend' };
-    } catch (err) {
-      const isAbort =
-        err instanceof Error && (err.name === 'AbortError' || err.message.toLowerCase().includes('abort'));
-      return {
-        attempted: true,
-        sent: false,
-        transient: true,
-        error: isAbort ? 'resend_timeout' : 'resend_network_error',
-        provider: 'resend',
       };
     } finally {
       clearTimeout(timer);

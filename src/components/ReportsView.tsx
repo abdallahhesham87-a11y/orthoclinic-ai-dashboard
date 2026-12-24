@@ -13,6 +13,7 @@ import {
   readable,
   tone,
 } from '../utils/formatters';
+import { normalizePatientId } from '../utils/localPatientSafety';
 import { escapeHtml } from '../utils/print';
 import { Note, Panel } from './ClinicUI';
 import { ConfirmReviewModal } from './ConfirmReviewModal';
@@ -32,7 +33,7 @@ export function ReportsView({
   onSubmitDemoReview,
 }: ReportsViewProps) {
   const { isAr, t } = useLanguage();
-  const { soapVersions, saveSoapDraftVersion } = useWorkspace();
+  const { soapVersions, saveSoapDraftVersion, referrals, attachments } = useWorkspace();
 
   const [reviewer, setReviewer] = useState('');
   const [attested, setAttested] = useState(false);
@@ -71,6 +72,15 @@ export function ReportsView({
   const alreadyReviewed = !!selected && isReviewedStatus(selected.Review_Status);
   const isDemoReviewed = !!selected && isDemoReviewedStatus(selected.Review_Status);
   const selectedVersions = selected ? soapVersions[clean(selected.Report_ID)] ?? [] : [];
+  const selectedCaseNorm = selected ? normalizePatientId(clean(selected.Case_ID)) : '';
+  const linkedLocalReferrals = useMemo(
+    () => (selectedCaseNorm ? referrals.filter((r) => normalizePatientId(r.caseId) === selectedCaseNorm) : []),
+    [referrals, selectedCaseNorm]
+  );
+  const linkedAttachments = useMemo(
+    () => (selectedCaseNorm ? attachments.filter((a) => normalizePatientId(a.caseId) === selectedCaseNorm) : []),
+    [attachments, selectedCaseNorm]
+  );
   const latestLocalDraft = selectedVersions[0];
 
   function handleSelect(id: string) {
@@ -289,7 +299,38 @@ export function ReportsView({
                       <p><strong>Status:</strong> ${escapeHtml(readable(selected.Referral_Status, 'Not requested'))}</p>
                       <div class="pre-block" style="margin-top:6px;">${escapeHtml(readable(selected.Referral_Draft, 'No referral draft recorded'))}</div>
                       <p style="margin-top:6px;font-size:11px;"><strong>Referral QA:</strong> ${escapeHtml(readable(selected.Referral_QA, 'Referral recipient and clinical content require clinician verification.'))}</p>
+                      ${
+                        linkedLocalReferrals.length > 0
+                          ? `<div style="margin-top:8px;border-top:1px solid #fcd34d;padding-top:6px;">
+                              <strong>Local Referral Drafts (HOLD — Not Sent):</strong>
+                              ${linkedLocalReferrals
+                                .map(
+                                  (ref) => `<div style="margin-top:4px;font-size:11px;">
+                                    <strong>${escapeHtml(ref.id)} · ${escapeHtml(ref.specialty)}</strong> (${escapeHtml(ref.urgency)} · ${escapeHtml(ref.status)})<br/>
+                                    Reason: ${escapeHtml(ref.reason)}
+                                  </div>`
+                                )
+                                .join('')}
+                            </div>`
+                          : ''
+                      }
                     </div>
+                    ${
+                      linkedAttachments.length > 0
+                        ? `<div class="section">
+                            <h3>Attached AI Report Summaries (Bloodwork &amp; Radiology — HOLD)</h3>
+                            ${linkedAttachments
+                              .map(
+                                (att) => `<div style="margin-top:6px;border-top:1px solid #e2e8f0;padding-top:6px;font-size:11px;">
+                                  <strong>${escapeHtml(att.documentTitle)}</strong> [${escapeHtml(att.reportType)}] — ${escapeHtml(att.id)}<br/>
+                                  <div class="pre-block">${escapeHtml(att.summary)}</div>
+                                  ${att.abnormalFlags.length ? `<p><strong>Flags:</strong> ${escapeHtml(att.abnormalFlags.join(' · '))}</p>` : ''}
+                                </div>`
+                              )
+                              .join('')}
+                          </div>`
+                        : ''
+                    }
                     <div class="section section-warn">
                       <h3>Bilingual Patient Drafts — HOLD (Do Not Send Without Clinician Approval)</h3>
                       <p><strong>English (HOLD):</strong></p>
@@ -566,7 +607,67 @@ export function ReportsView({
                 {clean(selected.Referral_QA, 'Referral recipient and clinical content require clinician verification.')}
               </p>
             </div>
+
+            {linkedLocalReferrals.length > 0 && (
+              <div className="mt-3 space-y-2">
+                <div className="text-xs font-bold text-slate-700 dark:text-slate-200">
+                  {isAr ? 'مسودات الإحالة المحلية (HOLD)' : 'Local Referral Drafts (HOLD — Not Sent)'} ({linkedLocalReferrals.length})
+                </div>
+                {linkedLocalReferrals.map((ref) => (
+                  <div
+                    key={ref.id}
+                    className="rounded-xl border border-slate-200 bg-slate-50/70 p-3 text-xs dark:border-slate-700 dark:bg-slate-900/40"
+                  >
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="font-mono font-bold text-slate-900 dark:text-white">{ref.id}</span>
+                      <span className="font-semibold text-teal-700 dark:text-teal-300">{ref.specialty}</span>
+                      <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold text-amber-800 dark:bg-amber-950/70 dark:text-amber-300">
+                        {ref.status}
+                      </span>
+                    </div>
+                    <p className="mt-1 text-[11px] text-slate-700 dark:text-slate-300">
+                      <b>{isAr ? 'السبب:' : 'Reason:'}</b> {ref.reason}
+                    </p>
+                  </div>
+                ))}
+              </div>
+            )}
           </Panel>
+
+          {linkedAttachments.length > 0 && (
+            <Panel
+              title={isAr ? 'ملخصات التحاليل والأشعة المرفقة (AI)' : 'Attached Bloodwork & Radiology Summaries (AI)'}
+              sub={isAr ? 'مربوطة محليًا برقم الحالة · تتطلب تحقق الطبيب' : 'Linked locally by Case ID · Clinician verification required'}
+            >
+              <div className="space-y-3">
+                {linkedAttachments.map((att) => (
+                  <div
+                    key={att.id}
+                    className="rounded-xl border border-slate-200 bg-slate-50/60 p-3.5 text-xs dark:border-slate-700 dark:bg-slate-900/40"
+                  >
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="rounded bg-indigo-100 px-1.5 py-0.5 text-[10px] font-bold uppercase text-indigo-800 dark:bg-indigo-950 dark:text-indigo-200">
+                        {att.reportType}
+                      </span>
+                      <span className="font-bold text-slate-900 dark:text-white">{att.documentTitle}</span>
+                      <span className="font-mono text-[10px] text-slate-400">{att.id}</span>
+                    </div>
+                    <p className="mt-1.5 whitespace-pre-wrap leading-5 text-slate-700 dark:text-slate-200">
+                      {att.summary}
+                    </p>
+                    {att.abnormalFlags.length > 0 && (
+                      <p className="mt-1.5 text-[11px] font-semibold text-amber-800 dark:text-amber-300">
+                        {isAr ? 'علامات للمراجعة:' : 'Flags for review:'} {att.abnormalFlags.join(' · ')}
+                      </p>
+                    )}
+                    <p className="mt-1.5 text-[10px] text-slate-400">
+                      {att.safetyNotice}
+                    </p>
+                  </div>
+                ))}
+              </div>
+            </Panel>
+          )}
 
           <Panel
             title={isAr ? 'مراجعة الطبيب التجريبية (Google Sheets)' : 'Demo clinician review'}

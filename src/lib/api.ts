@@ -68,7 +68,7 @@ export async function fetchHealth(): Promise<HealthStatus> {
 }
 
 export async function fetchDashboardData(refresh = false): Promise<DashboardData> {
-  const res = await fetch(refresh ? '/api/data?refresh=1' : '/api/data');
+  const res = await fetch(refresh ? '/api/data?refresh=1' : '/api/data', { cache: 'no-store' });
   const contentType = res.headers.get('content-type') || '';
   const body = contentType.includes('application/json')
     ? await res.json().catch(() => null)
@@ -280,12 +280,13 @@ export async function createCase(input: CreateCaseInput): Promise<CreateCaseResp
 
 export async function subscribeReviewer(
   email: string,
-  consent: boolean
+  consent: boolean,
+  criticalRedFlagAlerts = true
 ): Promise<SubscriptionResponse> {
   const res = await fetch('/api/subscriptions', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ email, consent }),
+    body: JSON.stringify({ email, consent, criticalRedFlagAlerts }),
   });
   const body = await res.json().catch(() => ({}));
   if (!res.ok) {
@@ -339,4 +340,49 @@ export async function unsubscribeReviewer(email: string): Promise<SubscriptionRe
     throw new Error(body?.error || 'Unsubscribe could not be saved.');
   }
   return body as SubscriptionResponse;
+}
+
+export type ReportImageCategory = 'auto' | 'bloodwork' | 'radiology';
+
+export interface AnalyzedReportFinding {
+  parameter: string;
+  value: string;
+  referenceRange: string;
+  status: string;
+  note: string;
+}
+
+export interface AnalyzeReportImageInput {
+  imageBase64: string;
+  mimeType: 'image/jpeg' | 'image/png' | 'image/webp';
+  reportCategory: ReportImageCategory;
+  language: 'en' | 'ar';
+}
+
+export interface AnalyzeReportImageOutput {
+  reportType: 'bloodwork' | 'radiology' | 'other' | 'unreadable';
+  documentTitle: string;
+  summary: string;
+  keyFindings: AnalyzedReportFinding[];
+  abnormalFlags: string[];
+  suggestedQuestionsForClinician: string[];
+  imageQualityNote: string;
+  limitations: string;
+  safetyNotice: string;
+  analyzedAt: string;
+}
+
+export async function analyzeReportImage(
+  input: AnalyzeReportImageInput
+): Promise<AnalyzeReportImageOutput> {
+  const res = await fetch('/api/analyze-report-image', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(input),
+  });
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(body?.error || 'Could not analyze the uploaded report image.');
+  }
+  return body as AnalyzeReportImageOutput;
 }

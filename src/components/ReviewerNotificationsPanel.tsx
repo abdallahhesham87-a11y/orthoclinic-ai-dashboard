@@ -10,6 +10,7 @@ export function ReviewerNotificationsPanel() {
   const { isAr } = useLanguage();
   const [email, setEmail] = useState('');
   const [consent, setConsent] = useState(false);
+  const [criticalRedFlagAlerts, setCriticalRedFlagAlerts] = useState(true);
   const [submitting, setSubmitting] = useState<'subscribe' | 'unsubscribe' | null>(null);
   const [error, setError] = useState('');
   const [feedback, setFeedback] = useState('');
@@ -37,7 +38,7 @@ export function ReviewerNotificationsPanel() {
 
     setSubmitting('subscribe');
     try {
-      const res = await subscribeReviewer(trimmedEmail, true);
+      const res = await subscribeReviewer(trimmedEmail, true, criticalRedFlagAlerts);
       setFeedback(
         res.alreadyExisted
           ? isAr
@@ -150,6 +151,25 @@ export function ReviewerNotificationsPanel() {
             {isAr
               ? 'أوافق صراحةً على تخزين بريدي الإلكتروني في ورقة Email_Subscriptions لتلقي تنبيهات مراجعة المشروع الاصطناعية، ويمكنني إلغاء الاشتراك في أي وقت.'
               : 'I explicitly consent to storing my email address in Email_Subscriptions to receive synthetic academic review alerts. I can unsubscribe at any time.'}
+          </span>
+        </label>
+
+        <label className="flex items-start gap-2.5 rounded-xl border border-rose-200/80 bg-rose-50/40 p-3 text-[11px] leading-5 text-slate-700 dark:border-rose-900/50 dark:bg-rose-950/20 dark:text-slate-300">
+          <input
+            type="checkbox"
+            checked={criticalRedFlagAlerts}
+            onChange={(e) => setCriticalRedFlagAlerts(e.target.checked)}
+            className="mt-0.5 accent-rose-600"
+          />
+          <span>
+            <span className="font-semibold text-rose-800 dark:text-rose-200">
+              {isAr ? 'تنبيهات العلامات الحمراء الحرجة (Critical_Red_Flag_Alerts)' : 'Critical Red-Flag Alerts (Critical_Red_Flag_Alerts)'}
+            </span>
+            <span className="block text-[10px] text-slate-600 dark:text-slate-400">
+              {isAr
+                ? 'لن تُرسل رسائل المشتركين التلقائية إلا بعد التحقق من البريد وتعبئة عمود Verified_At في الورقة (لا يتم تفعيل التحقق تلقائيًا).'
+                : 'Automated subscriber emails only send after your address is verified in Email_Subscriptions (Verified_At populated). Verification is never fabricated automatically.'}
+            </span>
           </span>
         </label>
 

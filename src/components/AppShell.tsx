@@ -565,6 +565,18 @@ export function AppShell({
                       })
                     )}
                   </div>
+                  <div className="border-t border-slate-100 bg-slate-50/70 px-4 py-2 dark:border-slate-800 dark:bg-slate-900/40">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onSelectView('settings');
+                        setNotifOpen(false);
+                      }}
+                      className="text-[11px] font-semibold text-teal-700 hover:underline dark:text-teal-400"
+                    >
+                      {isAr ? 'إدارة اشتراكات البريد الإلكتروني ←' : 'Manage email subscriptions →'}
+                    </button>
+                  </div>
                 </div>
               )}
             </div>

@@ -15,7 +15,7 @@ import {
 import { useClinic } from '../context/ClinicContext';
 import { useLanguage } from '../context/LanguageContext';
 import { useWorkspace } from '../context/WorkspaceContext';
-import type { SheetRow } from '../lib/api';
+import type { CreateCaseInput, CreateCaseResponse, SheetRow } from '../lib/api';
 import { clean } from '../utils/formatters';
 import { canDocumentClinical, canPrescribe } from '../utils/permissions';
 import { isExplicitRedFlagRow, isExplicitSoapRedFlagStatus } from '../utils/privacy';
@@ -25,6 +25,8 @@ import { AddCasePanel } from './AddCasePanel';
 import { Panel } from './ClinicUI';
 import { LocalPatientsPanel } from './LocalPatientsPanel';
 import { QrCodeModal } from './QrCodeModal';
+import { ReferralsPanel } from './ReferralsPanel';
+import { ReportCameraPanel } from './ReportCameraPanel';
 import { VitalsLabsTab } from './VitalsLabsTab';
 import { WhatsAppDraftModal } from './WhatsAppDraftModal';
 
@@ -41,7 +43,7 @@ interface PatientsViewProps {
   onGoToScheduling: () => void;
   onGoToFollowups: () => void;
   onOpenPrescriptions?: () => void;
-  onCaseCreated?: () => Promise<void> | void;
+  onCaseCreated?: (created: CreateCaseResponse, input?: CreateCaseInput) => Promise<void> | void;
 }
 
 type UnifiedPatient = UnifiedPatientEntry;
@@ -261,10 +263,13 @@ export function PatientsView({
 
       {!apiUnavailable && onCaseCreated && (
         <AddCasePanel
-          onCaseCreated={async (created) => {
-            await onCaseCreated();
+          onCaseCreated={async (created, input) => {
+            setQuery('');
+            setRiskFilter('all');
             setSelectedId(created.caseId);
             setRegistryTab('sheets');
+            setDetailTab('profile');
+            await onCaseCreated(created, input);
           }}
         />
       )}
@@ -611,7 +616,7 @@ export function PatientsView({
                       </div>
 
                       {editing ? (
-                                            <div className="grid gap-3 sm:grid-cols-2">
+                        <div className="grid gap-3 sm:grid-cols-2">
                           {(
                             [
                               ['contactPhone', isAr ? 'هاتف التواصل (تجريبي)' : 'Contact phone (synthetic)'],
@@ -918,6 +923,17 @@ export function PatientsView({
                         </div>
                       </div>
                     )}
+
+                    <ReportCameraPanel
+                      caseId={selected.id}
+                      clinicianName={profile.physicianNameEn || undefined}
+                    />
+
+                    <ReferralsPanel
+                      caseId={selected.id}
+                      defaultSummary={selected.diagnosis || selected.complaint || ''}
+                      clinicianName={profile.physicianNameEn || undefined}
+                    />
 
                     <div className="grid gap-3 sm:grid-cols-2">
                       <button

@@ -25,6 +25,8 @@ import {
   fetchSheetMeta,
   markPersistentNotificationsRead,
   postSignoff,
+  type CreateCaseInput,
+  type CreateCaseResponse,
   type DashboardData,
   type PersistentNotification,
   type SheetMeta,
@@ -680,8 +682,70 @@ function OrthoClinicInner() {
           onCaseCreated={
             error
               ? undefined
-              : async () => {
-                  await loadData(true);
+              : async (created: CreateCaseResponse, input?: CreateCaseInput) => {
+                  const caseKey = normalizePatientId(created.caseId);
+                  const makeOptimisticRow = (existing: SheetRow[]): SheetRow => {
+                    const maxRow = existing.reduce((m, r) => Math.max(m, Number(r._row) || 0), 1);
+                    const visitDate = created.visitDate || input?.visitDate || new Date().toISOString().slice(0, 10);
+                    const diagnosis = created.diagnosis || input?.diagnosis || '[SYNTHETIC] Demo case';
+                    const severity = created.severity || input?.severity || 'High';
+                    const redFlagDetails = input?.redFlagDetails || '';
+                    const complaint = input?.mainComplaint || '';
+                    return {
+                      _row: maxRow + 1,
+                      'Patient ID': created.caseId,
+                      Case_ID: created.caseId,
+                      Age: input?.age ?? '',
+                      Sex: input?.sex ?? '',
+                      Diagnosis: diagnosis,
+                      Primary_Diagnosis: diagnosis,
+                      Disease_Group: diagnosis,
+                      'Visit Date': visitDate,
+                      Visit_Date: visitDate,
+                      Encounter_Date: visitDate,
+                      'Main Complaint': complaint,
+                      Chief_Complaint: complaint,
+                      'Red Flag Status': created.redFlagStatus,
+                      Red_Flag_Status: created.redFlagStatus,
+                      'Red Flag Details': redFlagDetails,
+                      Red_Flags: redFlagDetails || created.redFlagStatus,
+                      Severity: severity,
+                      'Follow-up Status': input?.followUpStatus || 'Pending review',
+                      'Recommended Action': input?.recommendedAction || 'Clinician review required',
+                      Synthetic_Demo: 'YES',
+                    };
+                  };
+
+                  let optimisticRow: SheetRow | null = null;
+                  setClinicData((prev) => {
+                    if (!prev) return prev;
+                    const alreadyPresent = prev.patients.some(
+                      (p) => normalizePatientId(String(p['Patient ID'] ?? p.Case_ID ?? '')) === caseKey
+                    );
+                    if (alreadyPresent) return prev;
+                    optimisticRow = makeOptimisticRow(prev.patients);
+                    return {
+                      ...prev,
+                      patients: [...prev.patients, optimisticRow],
+                      syncedAt: new Date().toISOString(),
+                    };
+                  });
+
+                  try {
+                    const fresh = await fetchDashboardData(true);
+                    const hasCreated = fresh.patients.some(
+                      (p) => normalizePatientId(String(p['Patient ID'] ?? p.Case_ID ?? '')) === caseKey
+                    );
+                    setClinicData({
+                      ...fresh,
+                      patients: hasCreated
+                        ? fresh.patients
+                        : [...fresh.patients, optimisticRow ?? makeOptimisticRow(fresh.patients)],
+                    });
+                    setConnected(true);
+                  } catch {
+                    await loadData(true);
+                  }
                   await loadPersistentAlerts();
                 }
           }

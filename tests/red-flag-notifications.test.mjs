@@ -13,11 +13,16 @@ function walkFiles(dir) {
   return out;
 }
 
-test("server-only email and owner notification env vars never appear in frontend src/", () => {
+test("server-only email, Gmail OAuth, and owner notification env vars never appear in frontend src/", () => {
   const srcFiles = walkFiles(path.resolve("src"));
   const forbidden = [
     "CLINIC_OWNER_EMAIL",
     "ORTHOCLINIC_EMAIL_WEBHOOK_URL",
+    "GMAIL_OAUTH_CLIENT_ID",
+    "GMAIL_OAUTH_CLIENT_SECRET",
+    "GMAIL_OAUTH_REFRESH_TOKEN",
+    "GMAIL_OAUTH_REDIRECT_URI",
+    "GMAIL_SENDER_EMAIL",
     "RESEND_API_KEY",
     "NOTIFICATION_FROM_EMAIL",
   ];
@@ -32,22 +37,46 @@ test("server-only email and owner notification env vars never appear in frontend
     }
   }
   const envExample = fs.readFileSync(path.resolve(".env.example"), "utf8");
-  for (const secretName of forbidden) {
-    assert.match(envExample, new RegExp(`^${secretName}=`, "m"));
+  for (const requiredName of [
+    "CLINIC_OWNER_EMAIL",
+    "GMAIL_OAUTH_CLIENT_ID",
+    "GMAIL_OAUTH_CLIENT_SECRET",
+    "GMAIL_OAUTH_REFRESH_TOKEN",
+    "GMAIL_OAUTH_REDIRECT_URI",
+    "GMAIL_SENDER_EMAIL",
+  ]) {
+    assert.match(envExample, new RegExp(`^${requiredName}=`, "m"));
   }
+  assert.doesNotMatch(envExample, /^RESEND_API_KEY=/m);
 });
 
-test("notification API routes exist and enforce rate limiting", () => {
-  for (const rel of ["api/notifications.ts", "api/notifications/read.ts"]) {
+test("notification and Gmail OAuth API routes exist and enforce rate limiting", () => {
+  for (const rel of [
+    "api/notifications.ts",
+    "api/notifications/read.ts",
+    "api/gmail/oauth/start.ts",
+    "api/gmail/oauth/callback.ts",
+  ]) {
     const src = fs.readFileSync(path.resolve(rel), "utf8");
     assert.match(src, /createRateLimiter/);
     assert.match(src, /extractClientIp/);
-    assert.match(src, /status\(429\)/);
+    assert.match(src, /(status\(429\)|sendHtml\(\s*res,\s*429)/);
   }
   const serverSrc = fs.readFileSync(path.resolve("server.ts"), "utf8");
   assert.match(serverSrc, /app\.get\('\/api\/notifications'/);
   assert.match(serverSrc, /app\.post\('\/api\/notifications\/read'/);
+  assert.match(serverSrc, /\/api\/gmail\/oauth\/start/);
+  assert.match(serverSrc, /\/api\/gmail\/oauth\/callback/);
   assert.match(serverSrc, /dispatchRedFlagNotification/);
+});
+
+test("notifications use Gmail API OAuth and do not depend on Resend", () => {
+  const notifSrc = fs.readFileSync(path.resolve("server/notifications.ts"), "utf8");
+  assert.match(notifSrc, /sendGmailMessage/);
+  assert.doesNotMatch(notifSrc, /api\.resend\.com/);
+  assert.doesNotMatch(notifSrc, /RESEND_API_KEY/);
+  const sheetsSrc = fs.readFileSync(path.resolve("server/sheets.ts"), "utf8");
+  assert.match(sheetsSrc, /https:\/\/www\.googleapis\.com\/auth\/spreadsheets/);
 });
 
 test("frontend App.tsx fetches and persists notification read state via backend APIs", () => {
