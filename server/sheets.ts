@@ -56,7 +56,7 @@ export const CASES_TAB = process.env.CASES_TAB?.trim() || 'orthopedic_clinic_43_
 
 const MAIN_BATCH_RANGES = [
   { key: 'Doctor_Responses', range: "'Doctor_Responses'!A:Z" },
-  { key: 'SOAP_Reports', range: "'SOAP_Reports'!A:S" },
+  { key: 'SOAP_Reports', range: "'SOAP_Reports'!A:V" },
   { key: 'KPI_Definitions', range: "'KPI_Definitions'!A:Z" },
   { key: 'Clinical_Pathways', range: "'Clinical_Pathways'!A:Z" },
   { key: 'Evidence_Register', range: "'Evidence_Register'!A:Z" },
@@ -374,7 +374,7 @@ export async function recordDemoSignoff(params: {
     try {
       const freshRes = await sheets.spreadsheets.values.get({
         spreadsheetId: MAIN_SHEET_ID,
-        range: "'SOAP_Reports'!A:S",
+        range: "'SOAP_Reports'!A:V",
         valueRenderOption: 'FORMATTED_VALUE',
       });
       soapValues = freshRes.data.values ?? [];
