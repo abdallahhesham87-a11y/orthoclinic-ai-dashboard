@@ -42,6 +42,8 @@ export interface ClinicalConsultOutput {
   clinicalSummary: string;
   differentials: Array<{ condition: string; rationale: string; status: string }>;
   supportingFeatures: string[];
+  contradictingOrAbsentFeatures: string[];
+  medicationSafetyChecks: string[];
   missingInformation: string[];
   examRecommendations: string[];
   investigationsToConsider: string[];
