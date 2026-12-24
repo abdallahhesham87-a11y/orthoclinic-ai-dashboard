@@ -69,7 +69,9 @@ function countField(rows: SheetRow[], key: string): [string, number][] {
     const val = String(r[key] ?? '').trim() || 'Not specified';
     counts[val] = (counts[val] || 0) + 1;
   }
-  return Object.entries(counts).sort((a, b) => b[1] - a[1]);
+  const visible = Object.entries(counts).filter(([, count]) => count >= 3);
+  const suppressed = Object.entries(counts).filter(([, count]) => count < 3).reduce((sum, [, count]) => sum + count, 0);
+  return [...visible, ...(suppressed > 0 ? [['Suppressed (<3)', suppressed] as [string, number]] : [])].sort((a, b) => b[1] - a[1]);
 }
 
 export function buildAggregateSnapshot(data: DashboardDataPayload) {
@@ -97,7 +99,10 @@ export function buildAggregateSnapshot(data: DashboardDataPayload) {
                     : '70+';
     ageGroupCounts[group] = (ageGroupCounts[group] || 0) + 1;
   }
-  const ageGroups = Object.entries(ageGroupCounts).sort((a, b) => b[1] - a[1]);
+  const ageGroups = Object.entries(ageGroupCounts).filter(([, n]) => n >= 3);
+  const suppressedAge = Object.entries(ageGroupCounts).filter(([, n]) => n < 3).reduce((sum, [, n]) => sum + n, 0);
+  if (suppressedAge > 0) ageGroups.push(['Suppressed (<3)', suppressedAge]);
+  ageGroups.sort((a, b) => b[1] - a[1]);
 
   const monthCounts: Record<string, number> = {};
   for (const r of patients) {
@@ -108,31 +113,20 @@ export function buildAggregateSnapshot(data: DashboardDataPayload) {
       : `${parsed.getFullYear()}-${String(parsed.getMonth() + 1).padStart(2, '0')}`;
     monthCounts[m] = (monthCounts[m] || 0) + 1;
   }
-  const monthlyTrend = Object.entries(monthCounts).sort((a, b) => a[0].localeCompare(b[0]));
+  const monthlyTrend = Object.entries(monthCounts).filter(([, n]) => n >= 3).sort((a, b) => a[0].localeCompare(b[0]));
 
-  const redFlagCases = patients
-    .filter((r) => {
-      const status = String(r['Red Flag Status'] ?? r.Red_Flag_Status ?? '').trim().toLowerCase();
-      if (status === 'yes' || status === 'true' || status.includes('flag') || status.includes('urgent')) {
-        return true;
-      }
-      if (status === 'no' || status === 'false' || status === 'clear' || status === 'none') {
-        return false;
-      }
-      return /urgent|red flag|cauda equina|compartment|absent distal pulse|open fracture|necrotising|rupture|weight loss/i.test(
-        String(r.Red_Flags ?? r['Red Flag Details'] ?? '')
-      );
-    })
-    .map((r) => ({
-      caseId: String(r.Case_ID ?? r['Patient ID'] ?? ''),
-      diagnosis: String(r.Primary_Diagnosis ?? r.Diagnosis ?? ''),
-      redFlag: String(r.Red_Flags ?? r['Red Flag Details'] ?? ''),
-      encounterDate: String(r.Encounter_Date ?? r['Visit Date'] ?? ''),
-    }));
+  const redFlagCount = patients.filter((r) => {
+    const status = String(r['Red Flag Status'] ?? r.Red_Flag_Status ?? '').trim().toLowerCase();
+    if (status === 'yes' || status === 'true' || status.includes('flag') || status.includes('urgent')) return true;
+    if (status === 'no' || status === 'false' || status === 'clear' || status === 'none') return false;
+    return /urgent|red flag|cauda equina|compartment|absent distal pulse|open fracture|necrotising|rupture|weight loss/i.test(
+      String(r.Red_Flags ?? r['Red Flag Details'] ?? '')
+    );
+  }).length;
 
   return {
     totalSyntheticCases: patients.length,
-    redFlagCount: redFlagCases.length,
+    redFlagCount,
     doctorResponsesCount: data.doctors.length,
     soapReportsCount: data.reports.length,
     diseaseGroupCounts: countField(patients, 'Disease_Group'),
@@ -141,7 +135,7 @@ export function buildAggregateSnapshot(data: DashboardDataPayload) {
     sexDistribution: countField(patients, 'Sex'),
     ageGroups,
     monthlyTrend,
-    redFlagCases,
+    privacyNote: 'Small aggregate groups below 3 are suppressed; no case IDs, dates, or red-flag narratives are sent to aggregate AI.',
   };
 }
 
