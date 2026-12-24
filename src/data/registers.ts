@@ -26,8 +26,8 @@ export const DOCTOR_FORM_URL =
 
 export const LIVE_SHEET_RANGES = [
   "'Doctor_Responses'!A:Z",
-  "'SOAP_Reports'!A:S",
-  "'KPI_Definitions'!A:C",
+  "'SOAP_Reports'!A:V",
+  "'KPI_Definitions'!A:Z",
   "'Clinical_Pathways'!A:Z",
   "'Evidence_Register'!A:Z",
   "'Automation_Run_Log'!A:Z",

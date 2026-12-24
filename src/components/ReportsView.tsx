@@ -284,10 +284,11 @@ export function ReportsView({
                         <div class="pre-block">${escapeHtml(readable(selected.Evidence_Notes, 'None listed'))}</div>
                       </div>
                     </div>
-                    <div class="section section-muted">
-                      <h3>Referral Draft — Not Sent</h3>
-                      <div class="pre-block">${escapeHtml(readable(selected.Referral_Draft, 'No referral draft recorded'))}</div>
-                      <p>Status: ${escapeHtml(readable(selected.Referral_Status, 'Not requested'))}</p>
+                    <div class="section section-warn">
+                      <h3>Referral Draft — Not Sent (AI-Generated — Clinician Review Required)</h3>
+                      <p><strong>Status:</strong> ${escapeHtml(readable(selected.Referral_Status, 'Not requested'))}</p>
+                      <div class="pre-block" style="margin-top:6px;">${escapeHtml(readable(selected.Referral_Draft, 'No referral draft recorded'))}</div>
+                      <p style="margin-top:6px;font-size:11px;"><strong>Referral QA:</strong> ${escapeHtml(readable(selected.Referral_QA, 'Referral recipient and clinical content require clinician verification.'))}</p>
                     </div>
                     <div class="section section-warn">
                       <h3>Bilingual Patient Drafts — HOLD (Do Not Send Without Clinician Approval)</h3>
@@ -553,10 +554,16 @@ export function ReportsView({
           >
             <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm leading-6 text-amber-950 dark:border-amber-900 dark:bg-amber-950/20 dark:text-amber-100">
               <p className="mb-2 font-semibold">
-                {isAr ? 'مسودة مولدة بالذكاء الاصطناعي — لا تُرسل قبل مراجعة الطبيب وتوقيعه' : 'AI-generated draft — do not send before clinician review and signature'}
+                {isAr
+                  ? 'مسودة مولدة بالذكاء الاصطناعي — لا تُرسل قبل مراجعة الطبيب وتوقيعه'
+                  : 'AI-generated draft — do not send before clinician review and signature'}
               </p>
-              <p className="whitespace-pre-wrap break-words">{clean(selected.Referral_Draft, 'No referral draft recorded.')}</p>
-              <p className="mt-3 text-xs">{clean(selected.Referral_QA, 'Referral recipient and clinical content require clinician verification.')}</p>
+              <p className="whitespace-pre-wrap break-words">
+                {clean(selected.Referral_Draft, 'No referral draft recorded.')}
+              </p>
+              <p className="mt-3 text-xs">
+                {clean(selected.Referral_QA, 'Referral recipient and clinical content require clinician verification.')}
+              </p>
             </div>
           </Panel>
 

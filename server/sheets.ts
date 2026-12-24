@@ -187,6 +187,51 @@ function mapCaseRow(r: SheetRow): SheetRow {
   };
 }
 
+export function mapDoctorRow(r: SheetRow): SheetRow {
+  const caseId = String(r['Case ID'] ?? r.Case_ID ?? r.Patient_ID ?? '').trim();
+  const encounterDate = String(
+    r['Encounter date'] ?? r.Encounter_Date ?? r.Assessment_Date ?? r.Timestamp ?? ''
+  ).trim();
+  const workingDiagnosis = String(
+    r['Primary working diagnosis'] ??
+      r.Working_Diagnosis ??
+      r['Working Diagnosis'] ??
+      r.Suspected_Diagnosis ??
+      r.Diagnosis ??
+      ''
+  ).trim();
+  const redFlagStatus = String(
+    r['Are there red flags requiring escalation?'] ??
+      r['Red Flag Status'] ??
+      r.Red_Flag_Status ??
+      ''
+  ).trim();
+  const redFlags = String(
+    r['Are there red flags requiring escalation?'] ??
+      r.Red_Flags ??
+      r['Red Flag Assessment'] ??
+      ''
+  ).trim();
+
+  return {
+    ...r,
+    Case_ID: caseId,
+    Encounter_Date: encounterDate,
+    Assessment_Date: encounterDate,
+    Working_Diagnosis: workingDiagnosis,
+    Diagnosis: workingDiagnosis,
+    Red_Flag_Status: redFlagStatus,
+    Red_Flags: redFlags,
+    Clinician_ID: String(r['Clinician ID'] ?? r.Clinician_ID ?? '').trim(),
+    Referral_Plan: String(r['Referral or escalation plan'] ?? r.Referral_Plan ?? '').trim(),
+    Management_Plan: String(r['Management plan and medications'] ?? r.Management_Plan ?? '').trim(),
+    Follow_Up_Interval: String(r['Follow-up interval'] ?? r.Follow_Up_Interval ?? '').trim(),
+    Doctor_Review_Notes: String(
+      r['Doctor review notes and sign-off name'] ?? r.Doctor_Review_Notes ?? ''
+    ).trim(),
+  };
+}
+
 function extractHttpStatus(err: unknown): number {
   const anyErr = err as { code?: number; status?: number; response?: { status?: number } };
   const s = anyErr?.response?.status ?? anyErr?.code ?? anyErr?.status;
@@ -291,26 +336,11 @@ export async function fetchDashboardData(bypassCache = false): Promise<Dashboard
     externalCasesErrStatus = extractHttpStatus(err);
   }
 
-  // Safe fallback: if external cases sheet failed or was empty, check the main workbook's `Cases` tab
-  if (rowsOf(casesValues).length === 0) {
-    try {
-      const mainCasesRes = await sheets.spreadsheets.values.get({
-        spreadsheetId: MAIN_SHEET_ID,
-        range: "'Cases'!A1:Z",
-        valueRenderOption: 'FORMATTED_VALUE',
-      });
-      const fallbackValues = mainCasesRes.data.values ?? [];
-      if (rowsOf(fallbackValues).length > 0) {
-        casesValues = fallbackValues;
-        externalCasesErrStatus = undefined;
-      }
-    } catch {
-      // Keep original externalCasesErrStatus warning below if fallback tab is unavailable
-    }
-  }
-
-  if (rowsOf(casesValues).length === 0 && externalCasesErrStatus !== undefined) {
-    casesWarning = `Could not read patient analytics sheet "${CASES_TAB}" (Google Sheets ${externalCasesErrStatus}) and the main workbook "Cases" tab had no records. Verify the spreadsheet exists, CASES_TAB matches, and it is shared with the service account.`;
+  if (externalCasesErrStatus !== undefined) {
+    casesWarning = `Could not read synthetic cases sheet "${CASES_TAB}" in spreadsheet ${CASES_SHEET_ID} (Google Sheets ${externalCasesErrStatus}). Verify CASES_SHEET_ID, CASES_TAB, and service account sharing permissions.`;
+    console.warn(casesWarning);
+  } else if (rowsOf(casesValues).length === 0) {
+    casesWarning = `Synthetic cases sheet "${CASES_TAB}" in spreadsheet ${CASES_SHEET_ID} returned no case rows.`;
     console.warn(casesWarning);
   }
 
@@ -320,6 +350,7 @@ export async function fetchDashboardData(bypassCache = false): Promise<Dashboard
   });
 
   const patients = rowsOf(casesValues).map(mapCaseRow);
+  const doctors = (byKey.Doctor_Responses ?? []).map(mapDoctorRow);
   const reports = (byKey.SOAP_Reports ?? []).filter(
     (r) => !String(r.Report_ID ?? '').startsWith('TEST-')
   );
@@ -331,7 +362,7 @@ export async function fetchDashboardData(bypassCache = false): Promise<Dashboard
 
   const payload: DashboardDataPayload = {
     patients,
-    doctors: byKey.Doctor_Responses ?? [],
+    doctors,
     reports,
     kpis: byKey.KPI_Definitions ?? [],
     projectTables,
@@ -381,7 +412,11 @@ export async function recordDemoSignoff(params: {
       throw new SheetsApiError(`Sign-off could not verify report (Google Sheets ${status}).`, 502);
     }
 
-    const headers = (soapValues[0] ?? []).map((x) => String(x ?? '').trim());
+    const headerIdx = soapValues.findIndex(
+      (row) => Array.isArray(row) && row.some((x) => String(x ?? '').trim() !== '')
+    );
+    const headers =
+      headerIdx >= 0 ? soapValues[headerIdx].map((x) => String(x ?? '').trim()) : [];
     const rows = rowsOf(soapValues);
     const target = rows.find((r) => String(r.Report_ID ?? '').trim() === reportId);
 
@@ -446,7 +481,7 @@ export async function recordDemoSignoff(params: {
       await sheets.spreadsheets.values.batchUpdate({
         spreadsheetId: MAIN_SHEET_ID,
         requestBody: {
-          valueInputOption: 'USER_ENTERED',
+          valueInputOption: 'RAW',
           data: [
             {
               range: reviewRange,

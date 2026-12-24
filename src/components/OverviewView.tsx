@@ -40,6 +40,19 @@ import { postConsult, type SheetRow } from '../lib/api';
 import type { DashboardView } from '../types/ortho';
 import { clean, excerpt, tone } from '../utils/formatters';
 import { canAccessView, canViewRevenue } from '../utils/permissions';
+import {
+  AGE_GROUP_ORDER,
+  type AgeGroupLabel,
+  getAgeGroup,
+  hasSmallNonZeroGroup,
+  hasStructuredField,
+  MIN_GROUP_SIZE,
+  SUPPRESSED_LABEL,
+  suppressSmallNamedCounts,
+  suppressSmallPieSlices,
+  suppressSmallTupleCounts,
+  UNAVAILABLE_KPI_METRICS,
+} from '../utils/privacy';
 import { Bars, KpiCard, Panel } from './ClinicUI';
 import { QrCodeModal } from './QrCodeModal';
 
@@ -58,33 +71,6 @@ const BLUE = '#4285F4';
 const ORANGE = '#F59E0B';
 const RED = '#EF4444';
 const PAGE_SIZE = 9;
-
-const AGE_GROUP_ORDER = [
-  'Under 18',
-  '18–29',
-  '30–39',
-  '40–49',
-  '50–59',
-  '60–69',
-  '70+',
-  'Not recorded',
-] as const;
-
-type AgeGroupLabel = (typeof AGE_GROUP_ORDER)[number];
-
-function getAgeGroup(rawAge: unknown): AgeGroupLabel {
-  const s = String(rawAge ?? '').trim();
-  if (!s) return 'Not recorded';
-  const n = Number(s);
-  if (!Number.isFinite(n) || n < 0) return 'Not recorded';
-  if (n < 18) return 'Under 18';
-  if (n < 30) return '18–29';
-  if (n < 40) return '30–39';
-  if (n < 50) return '40–49';
-  if (n < 60) return '50–59';
-  if (n < 70) return '60–69';
-  return '70+';
-}
 
 function isRedFlagRow(r: SheetRow): boolean {
   const status = String(r['Red Flag Status'] ?? r.Red_Flag_Status ?? '').toLowerCase();
@@ -209,20 +195,25 @@ export function OverviewView({
   const pageStart = safePage * PAGE_SIZE;
   const pageRows = searchedRedFlags.slice(pageStart, pageStart + PAGE_SIZE);
 
-  // Horizontal bar chart: Record Count by Diagnosis
-  const diagnosisData = useMemo(() => {
+  const hasStructuredRegions = useMemo(
+    () => hasStructuredField(patients, 'Anatomical_Region'),
+    [patients]
+  );
+
+  // Horizontal bar chart: Record Count by Diagnosis (<3 suppressed)
+  const diagnosisResult = useMemo(() => {
     const map = new Map<string, number>();
     filteredPatients.forEach((p) => {
       const k = clean(p.Diagnosis, 'Unspecified');
       map.set(k, (map.get(k) || 0) + 1);
     });
-    return Array.from(map.entries())
-      .map(([name, count]) => ({ name, count }))
-      .sort((a, b) => b.count - a.count);
+    const raw = Array.from(map.entries()).map(([name, count]) => ({ name, count }));
+    return suppressSmallNamedCounts(raw);
   }, [filteredPatients]);
+  const diagnosisData = diagnosisResult.items;
 
-  // Smooth area line chart: Record Count by Visit Date (month)
-  const monthlyData = useMemo(() => {
+  // Smooth area line chart: Record Count by Visit Date (month, <3 suppressed)
+  const monthlyResult = useMemo(() => {
     const map = new Map<string, { sortKey: string; label: string; count: number }>();
     filteredPatients.forEach((p) => {
       const raw = p['Visit Date'] || p.Encounter_Date || p.Visit_Date || '';
@@ -234,11 +225,19 @@ export function OverviewView({
       if (existing) existing.count += 1;
       else map.set(sortKey, { sortKey, label, count: 1 });
     });
-    return Array.from(map.values()).sort((a, b) => a.sortKey.localeCompare(b.sortKey));
+    const all = Array.from(map.values()).sort((a, b) => a.sortKey.localeCompare(b.sortKey));
+    const visible = all.filter((m) => m.count >= MIN_GROUP_SIZE);
+    const suppressed = all.filter((m) => m.count < MIN_GROUP_SIZE);
+    return {
+      items: visible,
+      suppressedMonths: suppressed.length,
+      suppressedCount: suppressed.reduce((s, m) => s + m.count, 0),
+    };
   }, [filteredPatients]);
+  const monthlyData = monthlyResult.items;
 
-  // Pie chart: Sex distribution (exact Looker Studio blue/orange style)
-  const sexData = useMemo(() => {
+  // Pie chart: Sex distribution (<3 suppressed; binary splits hide when any slice <3)
+  const sexSummary = useMemo(() => {
     const map = new Map<string, number>();
     filteredPatients.forEach((p) => {
       const k = clean(p.Sex, 'Not specified');
@@ -246,13 +245,42 @@ export function OverviewView({
     });
     const order = (s: string) =>
       s.toLowerCase() === 'female' ? 0 : s.toLowerCase() === 'male' ? 1 : 2;
-    return Array.from(map.entries())
+    const raw = Array.from(map.entries())
       .map(([name, value]) => ({ name, value }))
       .sort((a, b) => order(a.name) - order(b.name) || b.value - a.value);
+    const binarySuppressed =
+      raw.length === 2 && hasSmallNonZeroGroup(raw.map((d) => d.value));
+    if (binarySuppressed) {
+      return {
+        items: [] as { name: string; value: number; color?: string }[],
+        binarySuppressed: true,
+        suppressedCount: filteredPatients.length,
+        suppressedGroups: raw.filter((d) => d.value > 0 && d.value < MIN_GROUP_SIZE).length,
+      };
+    }
+    const res = suppressSmallPieSlices(raw);
+    return {
+      items: res.items,
+      binarySuppressed: false,
+      suppressedCount: res.suppressedCount,
+      suppressedGroups: res.suppressedGroups,
+    };
   }, [filteredPatients]);
+  const sexData = sexSummary.items;
 
-  // Strictly ordered clinical age-group breakdown split by Red Flag status (no giant "Others" bar)
-  const ageGroupData = useMemo(() => {
+  type AgeChartRow = {
+    label: string;
+    nonRedFlag: number;
+    redFlag: number;
+    suppressed: number;
+    total: number;
+    pct: string;
+    suppressedSplit: boolean;
+    isSuppressedBucket: boolean;
+  };
+
+  // Strictly ordered clinical age-group breakdown split by Red Flag status (<3 suppressed)
+  const ageGroupData = useMemo<AgeChartRow[]>(() => {
     const counts = new Map<AgeGroupLabel, { nonRedFlag: number; redFlag: number }>();
     AGE_GROUP_ORDER.forEach((label) => counts.set(label, { nonRedFlag: 0, redFlag: 0 }));
 
@@ -263,26 +291,48 @@ export function OverviewView({
       else bucket.nonRedFlag += 1;
     });
 
-    return AGE_GROUP_ORDER.map((label) => {
+    const visible: AgeChartRow[] = [];
+    let suppressedTotal = 0;
+
+    for (const label of AGE_GROUP_ORDER) {
       const b = counts.get(label)!;
       const total = b.nonRedFlag + b.redFlag;
-      return {
+      if (total === 0) continue;
+      if (total < MIN_GROUP_SIZE) {
+        suppressedTotal += total;
+        continue;
+      }
+      const splitSuppressed = hasSmallNonZeroGroup([b.nonRedFlag, b.redFlag]);
+      visible.push({
         label,
-        nonRedFlag: b.nonRedFlag,
-        redFlag: b.redFlag,
+        nonRedFlag: splitSuppressed ? 0 : b.nonRedFlag,
+        redFlag: splitSuppressed ? 0 : b.redFlag,
+        suppressed: splitSuppressed ? total : 0,
         total,
         pct: filteredPatients.length ? ((total / filteredPatients.length) * 100).toFixed(1) : '0.0',
-      };
-    }).filter((entry) => {
-      if (entry.label === 'Under 18' || entry.label === 'Not recorded') {
-        return entry.total > 0;
-      }
-      return true;
-    });
+        suppressedSplit: splitSuppressed,
+        isSuppressedBucket: false,
+      });
+    }
+
+    if (suppressedTotal > 0) {
+      visible.push({
+        label: SUPPRESSED_LABEL,
+        nonRedFlag: 0,
+        redFlag: 0,
+        suppressed: suppressedTotal,
+        total: suppressedTotal,
+        pct: filteredPatients.length ? ((suppressedTotal / filteredPatients.length) * 100).toFixed(1) : '0.0',
+        suppressedSplit: true,
+        isSuppressedBucket: true,
+      });
+    }
+
+    return visible;
   }, [filteredPatients]);
 
-  // Exact numeric ages sorted strictly ascending (optional toggle view, no "Others" bucket)
-  const exactAgeData = useMemo(() => {
+  // Exact numeric ages sorted strictly ascending (<3 suppressed into single neutral bar)
+  const exactAgeData = useMemo<AgeChartRow[]>(() => {
     const map = new Map<number, { age: number; nonRedFlag: number; redFlag: number }>();
     filteredPatients.forEach((p) => {
       const raw = String(p.Age ?? '').trim();
@@ -293,18 +343,43 @@ export function OverviewView({
       else entry.nonRedFlag += 1;
       map.set(n, entry);
     });
-    return Array.from(map.values())
-      .sort((a, b) => a.age - b.age)
-      .map((entry) => {
-        const total = entry.nonRedFlag + entry.redFlag;
-        return {
-          label: String(entry.age),
-          nonRedFlag: entry.nonRedFlag,
-          redFlag: entry.redFlag,
-          total,
-          pct: filteredPatients.length ? ((total / filteredPatients.length) * 100).toFixed(1) : '0.0',
-        };
+
+    const visible: AgeChartRow[] = [];
+    let suppressedTotal = 0;
+
+    for (const entry of Array.from(map.values()).sort((a, b) => a.age - b.age)) {
+      const total = entry.nonRedFlag + entry.redFlag;
+      if (total < MIN_GROUP_SIZE) {
+        suppressedTotal += total;
+        continue;
+      }
+      const splitSuppressed = hasSmallNonZeroGroup([entry.nonRedFlag, entry.redFlag]);
+      visible.push({
+        label: String(entry.age),
+        nonRedFlag: splitSuppressed ? 0 : entry.nonRedFlag,
+        redFlag: splitSuppressed ? 0 : entry.redFlag,
+        suppressed: splitSuppressed ? total : 0,
+        total,
+        pct: filteredPatients.length ? ((total / filteredPatients.length) * 100).toFixed(1) : '0.0',
+        suppressedSplit: splitSuppressed,
+        isSuppressedBucket: false,
       });
+    }
+
+    if (suppressedTotal > 0) {
+      visible.push({
+        label: SUPPRESSED_LABEL,
+        nonRedFlag: 0,
+        redFlag: 0,
+        suppressed: suppressedTotal,
+        total: suppressedTotal,
+        pct: filteredPatients.length ? ((suppressedTotal / filteredPatients.length) * 100).toFixed(1) : '0.0',
+        suppressedSplit: true,
+        isSuppressedBucket: true,
+      });
+    }
+
+    return visible;
   }, [filteredPatients]);
 
   const ageSummary = useMemo(() => {
@@ -330,13 +405,14 @@ export function OverviewView({
   }, [filteredPatients]);
 
   const regionCounts = useMemo<[string, number][]>(() => {
+    if (!hasStructuredRegions) return [];
     const map = new Map<string, number>();
     filteredPatients.forEach((p) => {
-      const k = clean(p.Anatomical_Region, 'Other');
+      const k = clean(p.Anatomical_Region, 'Not recorded');
       map.set(k, (map.get(k) || 0) + 1);
     });
-    return Array.from(map.entries()).sort((a, b) => b[1] - a[1]);
-  }, [filteredPatients]);
+    return suppressSmallTupleCounts(Array.from(map.entries())).items;
+  }, [filteredPatients, hasStructuredRegions]);
 
   const flaggedReports = reports.filter((r) =>
     String(r.Red_Flag_Status ?? '').toLowerCase().includes('flagged')
@@ -415,8 +491,10 @@ export function OverviewView({
   const canOpenRx = canAccessView(activeRole, 'prescriptions');
   const canOpenReports = canAccessView(activeRole, 'reports');
 
-  // Interactive Hero Datasets strictly derived from real loaded state
-  const heroMonthlySeries = useMemo(() => {
+  // Interactive Hero Datasets strictly derived from real loaded state (<3 suppressed)
+  type HeroDatum = { label: string; cases: number; redFlags: number | null };
+
+  const heroMonthlySeries = useMemo<HeroDatum[]>(() => {
     const map = new Map<string, { sortKey: string; label: string; cases: number; redFlags: number }>();
     patients.forEach((p) => {
       const raw = p['Visit Date'] || p.Encounter_Date || p.Visit_Date || '';
@@ -429,10 +507,17 @@ export function OverviewView({
       if (isRedFlagRow(p)) entry.redFlags += 1;
       map.set(sortKey, entry);
     });
-    return Array.from(map.values()).sort((a, b) => a.sortKey.localeCompare(b.sortKey));
+    return Array.from(map.values())
+      .filter((e) => e.cases >= MIN_GROUP_SIZE)
+      .sort((a, b) => a.sortKey.localeCompare(b.sortKey))
+      .map((e) => ({
+        label: e.label,
+        cases: e.cases,
+        redFlags: hasSmallNonZeroGroup([e.redFlags, e.cases - e.redFlags]) ? null : e.redFlags,
+      }));
   }, [patients]);
 
-  const heroDiagnosisSeries = useMemo(() => {
+  const heroDiagnosisSeries = useMemo<HeroDatum[]>(() => {
     const map = new Map<string, { label: string; cases: number; redFlags: number }>();
     patients.forEach((p) => {
       const name = clean(p.Diagnosis || p.Primary_Diagnosis, 'Unspecified');
@@ -442,12 +527,26 @@ export function OverviewView({
       if (isRedFlagRow(p)) entry.redFlags += 1;
       map.set(short, entry);
     });
-    return Array.from(map.values())
-      .sort((a, b) => b.cases - a.cases)
-      .slice(0, 7);
+    const visible: HeroDatum[] = [];
+    let suppressedTotal = 0;
+    for (const e of map.values()) {
+      if (e.cases < MIN_GROUP_SIZE) {
+        suppressedTotal += e.cases;
+      } else {
+        visible.push({
+          label: e.label,
+          cases: e.cases,
+          redFlags: hasSmallNonZeroGroup([e.redFlags, e.cases - e.redFlags]) ? null : e.redFlags,
+        });
+      }
+    }
+    if (suppressedTotal > 0) {
+      visible.push({ label: SUPPRESSED_LABEL, cases: suppressedTotal, redFlags: null });
+    }
+    return visible.sort((a, b) => b.cases - a.cases).slice(0, 7);
   }, [patients]);
 
-  const heroAgeSeries = useMemo(() => {
+  const heroAgeSeries = useMemo<HeroDatum[]>(() => {
     const counts = new Map<AgeGroupLabel, { cases: number; redFlags: number }>();
     AGE_GROUP_ORDER.forEach((g) => counts.set(g, { cases: 0, redFlags: 0 }));
     patients.forEach((p) => {
@@ -456,28 +555,57 @@ export function OverviewView({
       b.cases += 1;
       if (isRedFlagRow(p)) b.redFlags += 1;
     });
-    return AGE_GROUP_ORDER.map((label) => ({
-      label,
-      cases: counts.get(label)!.cases,
-      redFlags: counts.get(label)!.redFlags,
-    })).filter((d) => (d.label === 'Under 18' || d.label === 'Not recorded' ? d.cases > 0 : true));
+    const visible: HeroDatum[] = [];
+    let suppressedTotal = 0;
+    for (const label of AGE_GROUP_ORDER) {
+      const b = counts.get(label)!;
+      if (b.cases === 0) continue;
+      if (b.cases < MIN_GROUP_SIZE) {
+        suppressedTotal += b.cases;
+      } else {
+        visible.push({
+          label,
+          cases: b.cases,
+          redFlags: hasSmallNonZeroGroup([b.redFlags, b.cases - b.redFlags]) ? null : b.redFlags,
+        });
+      }
+    }
+    if (suppressedTotal > 0) {
+      visible.push({ label: SUPPRESSED_LABEL, cases: suppressedTotal, redFlags: null });
+    }
+    return visible;
   }, [patients]);
 
-  const heroRegionSeries = useMemo(() => {
+  const heroRegionSeries = useMemo<HeroDatum[]>(() => {
+    if (!hasStructuredRegions) return [];
     const map = new Map<string, { label: string; cases: number; redFlags: number }>();
     patients.forEach((p) => {
-      const reg = clean(p.Anatomical_Region, 'Other');
+      const reg = clean(p.Anatomical_Region, 'Not recorded');
       const entry = map.get(reg) ?? { label: reg, cases: 0, redFlags: 0 };
       entry.cases += 1;
       if (isRedFlagRow(p)) entry.redFlags += 1;
       map.set(reg, entry);
     });
-    return Array.from(map.values())
-      .sort((a, b) => b.cases - a.cases)
-      .slice(0, 7);
-  }, [patients]);
+    const visible: HeroDatum[] = [];
+    let suppressedTotal = 0;
+    for (const e of map.values()) {
+      if (e.cases < MIN_GROUP_SIZE) {
+        suppressedTotal += e.cases;
+      } else {
+        visible.push({
+          label: e.label,
+          cases: e.cases,
+          redFlags: hasSmallNonZeroGroup([e.redFlags, e.cases - e.redFlags]) ? null : e.redFlags,
+        });
+      }
+    }
+    if (suppressedTotal > 0) {
+      visible.push({ label: SUPPRESSED_LABEL, cases: suppressedTotal, redFlags: null });
+    }
+    return visible.sort((a, b) => b.cases - a.cases).slice(0, 7);
+  }, [patients, hasStructuredRegions]);
 
-  const heroModuleSeries = useMemo(
+  const heroModuleSeries = useMemo<HeroDatum[]>(
     () => [
       { label: isAr ? 'المرضى' : 'Patients', cases: localPatients.length + activePatientIds, redFlags: totalRedFlagCount },
       { label: isAr ? 'المواعيد' : 'Appts', cases: scheduledAppts, redFlags: 0 },
@@ -521,7 +649,10 @@ export function OverviewView({
   ]);
 
   const heroChartData = useMemo(
-    () => (heroRedOnly ? heroRawSeries.filter((d) => d.redFlags > 0) : heroRawSeries),
+    () =>
+      heroRedOnly
+        ? heroRawSeries.filter((d) => typeof d.redFlags === 'number' && d.redFlags > 0)
+        : heroRawSeries,
     [heroRawSeries, heroRedOnly]
   );
 
@@ -534,7 +665,8 @@ export function OverviewView({
       ? isAr ? 'تحتاج مراجعة' : 'Pending / Open'
       : isAr ? 'العلامات الحمراء' : 'Red Flags';
 
-  const topDiagnosisEntry = heroDiagnosisSeries[0] ?? null;
+  const leadingHeroDiagnoses = heroDiagnosisSeries.filter((d) => d.label !== SUPPRESSED_LABEL);
+  const topDiagnosisEntry = leadingHeroDiagnoses[0] ?? null;
 
   const heroDonutData = useMemo(() => {
     if (patients.length > 0) {
@@ -562,6 +694,7 @@ export function OverviewView({
   ]);
 
   const heroDonutTotal = heroDonutData.reduce((s, d) => s + d.value, 0);
+  const heroDonutSuppressed = hasSmallNonZeroGroup(heroDonutData.map((d) => d.value));
   const heroDonutPct = heroDonutTotal > 0 ? Math.round((heroDonutData[0].value / heroDonutTotal) * 100) : 0;
 
   return (
@@ -663,7 +796,14 @@ export function OverviewView({
                   <button
                     key={key}
                     type="button"
-                    disabled={patients.length === 0 && key !== 'trend'}
+                    disabled={(patients.length === 0 && key !== 'trend') || (key === 'region' && !hasStructuredRegions)}
+                    title={
+                      key === 'region' && !hasStructuredRegions
+                        ? isAr
+                          ? 'غير متاح: لا يوجد عمود منظم للمنطقة التشريحية'
+                          : 'Unavailable: no structured Anatomical_Region column in source sheet'
+                        : undefined
+                    }
                     onClick={() => setHeroMetric(key)}
                     className={`rounded-lg px-2.5 py-1 text-[11px] font-semibold transition disabled:opacity-35 ${
                       heroMetric === key
@@ -671,7 +811,7 @@ export function OverviewView({
                         : 'text-slate-300 hover:bg-white/10 hover:text-white'
                     }`}
                   >
-                    {label}
+                    {key === 'region' && !hasStructuredRegions ? `${label} (N/A)` : label}
                   </button>
                 ))}
               </div>
@@ -727,9 +867,17 @@ export function OverviewView({
             </div>
 
             <div className="mt-2 h-56 w-full sm:h-64">
-              {heroChartData.length === 0 ? (
+              {heroMetric === 'region' && !hasStructuredRegions ? (
+                <div className="flex h-full items-center justify-center rounded-xl border border-white/10 bg-white/[0.02] px-6 text-center text-xs text-slate-300">
+                  {isAr
+                    ? 'بيانات المناطق التشريحية غير متاحة: لا يوجد عمود منظم في جدول الحالات (لا تُستنتج من الشكوى النصية).'
+                    : 'Anatomical-region distribution is unavailable: no structured column exists in the audited source sheet.'}
+                </div>
+              ) : heroChartData.length === 0 ? (
                 <div className="flex h-full items-center justify-center rounded-xl border border-white/10 bg-white/[0.02] text-xs text-slate-400">
-                  {isAr ? 'لا توجد علامات حمراء في هذا العرض.' : 'No red-flag entries match this view.'}
+                  {isAr
+                    ? `لا توجد فئات >= ${MIN_GROUP_SIZE} تطابق هذا العرض.`
+                    : `No aggregate groups >= ${MIN_GROUP_SIZE} match this view.`}
                 </div>
               ) : heroChartType === 'bar' ? (
                 <ResponsiveContainer width="100%" height="100%">
@@ -839,73 +987,99 @@ export function OverviewView({
             </div>
 
             <div className="relative mx-auto my-2 h-40 w-40">
-              <ResponsiveContainer width="100%" height="100%">
-                <PieChart>
-                  <Pie
-                    data={heroDonutTotal > 0 ? heroDonutData : [{ name: 'Empty', value: 1, color: '#1e293b' }]}
-                    dataKey="value"
-                    nameKey="name"
-                    innerRadius={52}
-                    outerRadius={72}
-                    paddingAngle={heroDonutTotal > 0 ? 4 : 0}
-                    stroke="none"
-                    animationDuration={850}
-                  >
-                    {(heroDonutTotal > 0 ? heroDonutData : [{ name: 'Empty', value: 1, color: '#1e293b' }]).map((seg) => (
-                      <Cell key={seg.name} fill={seg.color} />
-                    ))}
-                  </Pie>
-                  {heroDonutTotal > 0 && (
-                    <Tooltip
-                      contentStyle={{
-                        backgroundColor: '#071324',
-                        border: '1px solid rgba(45,212,191,0.35)',
-                        borderRadius: '0.75rem',
-                        color: '#f8fafc',
-                        fontSize: '12px',
-                      }}
-                    />
-                  )}
-                </PieChart>
-              </ResponsiveContainer>
-              <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center">
-                <span className="text-2xl font-extrabold text-white tabular-nums">
-                  {heroDonutTotal > 0 ? `${heroDonutPct}%` : '—'}
-                </span>
-                <span className="text-[10px] text-slate-300">
-                  {patients.length > 0
-                    ? isAr ? 'غير طارئ' : 'Routine'
-                    : isAr ? 'مكتمل' : 'Approved'}
-                </span>
-              </div>
+              {heroDonutSuppressed ? (
+                <div className="flex h-full flex-col items-center justify-center rounded-full border border-dashed border-white/20 bg-white/[0.03] px-3 text-center">
+                  <span className="text-[11px] font-bold text-slate-200">{SUPPRESSED_LABEL}</span>
+                  <span className="mt-0.5 text-[10px] text-slate-400">
+                    {isAr ? 'الإجمالي' : 'Total'}: {heroDonutTotal}
+                  </span>
+                </div>
+              ) : (
+                <>
+                  <ResponsiveContainer width="100%" height="100%">
+                    <PieChart>
+                      <Pie
+                        data={heroDonutTotal > 0 ? heroDonutData : [{ name: 'Empty', value: 1, color: '#1e293b' }]}
+                        dataKey="value"
+                        nameKey="name"
+                        innerRadius={52}
+                        outerRadius={72}
+                        paddingAngle={heroDonutTotal > 0 ? 4 : 0}
+                        stroke="none"
+                        animationDuration={850}
+                      >
+                        {(heroDonutTotal > 0 ? heroDonutData : [{ name: 'Empty', value: 1, color: '#1e293b' }]).map((seg) => (
+                          <Cell key={seg.name} fill={seg.color} />
+                        ))}
+                      </Pie>
+                      {heroDonutTotal > 0 && (
+                        <Tooltip
+                          contentStyle={{
+                            backgroundColor: '#071324',
+                            border: '1px solid rgba(45,212,191,0.35)',
+                            borderRadius: '0.75rem',
+                            color: '#f8fafc',
+                            fontSize: '12px',
+                          }}
+                        />
+                      )}
+                    </PieChart>
+                  </ResponsiveContainer>
+                  <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center">
+                    <span className="text-2xl font-extrabold text-white tabular-nums">
+                      {heroDonutTotal > 0 ? `${heroDonutPct}%` : '—'}
+                    </span>
+                    <span className="text-[10px] text-slate-300">
+                      {patients.length > 0
+                        ? isAr ? 'غير طارئ' : 'Routine'
+                        : isAr ? 'مكتمل' : 'Approved'}
+                    </span>
+                  </div>
+                </>
+              )}
             </div>
 
             <div className="space-y-1.5 text-xs">
-              {heroDonutData.map((d) => (
-                <div key={d.name} className="flex items-center justify-between rounded-lg bg-white/[0.04] px-3 py-1.5">
-                  <span className="flex items-center gap-2 text-slate-200">
-                    <span className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: d.color }} />
-                    {d.name}
-                  </span>
-                  <span className="font-bold text-white tabular-nums">{d.value}</span>
+              {heroDonutSuppressed ? (
+                <div className="rounded-lg bg-white/[0.04] px-3 py-2 text-[11px] text-slate-300">
+                  {isAr
+                    ? `تم إخفاء التفصيل لأن إحدى الفئات أقل من ${MIN_GROUP_SIZE}.`
+                    : `Split hidden because a non-zero group has fewer than ${MIN_GROUP_SIZE} cases.`}
                 </div>
-              ))}
-              {heroDiagnosisSeries.slice(0, 2).length > 0 && (
+              ) : (
+                heroDonutData.map((d) => (
+                  <div key={d.name} className="flex items-center justify-between rounded-lg bg-white/[0.04] px-3 py-1.5">
+                    <span className="flex items-center gap-2 text-slate-200">
+                      <span className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: d.color }} />
+                      {d.name}
+                    </span>
+                    <span className="font-bold text-white tabular-nums">{d.value}</span>
+                  </div>
+                ))
+              )}
+              {leadingHeroDiagnoses.slice(0, 2).length > 0 && (
                 <div className="mt-2 border-t border-white/10 pt-2">
                   <div className="mb-1 text-[10px] font-bold uppercase tracking-wider text-teal-300">
                     {isAr ? 'الأكثر شيوعًا' : 'Leading Diagnoses'}
                   </div>
-                  {heroDiagnosisSeries.slice(0, 2).map((dg) => (
+                  {leadingHeroDiagnoses.slice(0, 2).map((dg) => (
                     <div key={dg.label} className="flex items-center justify-between py-0.5 text-[11px] text-slate-300">
                       <span className="truncate pe-2">{dg.label}</span>
                       <span className="shrink-0 font-semibold text-white tabular-nums">
                         {dg.cases}
-                        {dg.redFlags > 0 && <span className="ms-1 text-rose-400">({dg.redFlags}!)</span>}
+                        {typeof dg.redFlags === 'number' && dg.redFlags > 0 && (
+                          <span className="ms-1 text-rose-400">({dg.redFlags}!)</span>
+                        )}
                       </span>
                     </div>
                   ))}
                 </div>
               )}
+              <div className="pt-1 text-[10px] text-slate-400">
+                {isAr
+                  ? `الخصوصية: إخفاء الفئات الأقل من ${MIN_GROUP_SIZE} حالات.`
+                  : `Privacy: groups & splits <${MIN_GROUP_SIZE} are suppressed.`}
+              </div>
             </div>
           </div>
         </div>
@@ -1279,7 +1453,7 @@ export function OverviewView({
                 <div>
                   <div className="mb-2 flex items-center justify-center gap-1.5 text-[11px] font-medium text-slate-600 dark:text-slate-300">
                     <span className="inline-block h-2.5 w-3.5 rounded-[2px] bg-[#4285F4]" />
-                    Record Count by Diagnosis
+                    Record Count by Diagnosis (&lt;{MIN_GROUP_SIZE} suppressed)
                   </div>
                   <div className="h-56 w-full">
                     <ResponsiveContainer width="100%" height="100%">
@@ -1317,13 +1491,25 @@ export function OverviewView({
                         />
                         <Bar
                           dataKey="count"
-                          fill={BLUE}
                           radius={[0, 3, 3, 0]}
                           barSize={18}
-                        />
+                        >
+                          {diagnosisData.slice(0, 8).map((entry) => (
+                            <Cell
+                              key={entry.name}
+                              fill={entry.name === SUPPRESSED_LABEL ? '#94a3b8' : BLUE}
+                            />
+                          ))}
+                        </Bar>
                       </BarChart>
                     </ResponsiveContainer>
                   </div>
+                  {diagnosisResult.suppressedGroups > 0 && (
+                    <p className="mt-1 text-[10.5px] text-slate-500 dark:text-slate-400">
+                      {diagnosisResult.suppressedGroups} diagnosis group(s) below {MIN_GROUP_SIZE} (
+                      {diagnosisResult.suppressedCount} case(s)) combined into {SUPPRESSED_LABEL}.
+                    </p>
+                  )}
                 </div>
               </div>
 
@@ -1331,12 +1517,14 @@ export function OverviewView({
               <div className="flex flex-col lg:col-span-7">
                 <div className="mb-2 flex items-center gap-2 text-xs font-medium text-slate-600 dark:text-slate-300">
                   <span className="inline-block h-0.5 w-4 bg-[#4285F4]" />
-                  Record Count by Visit Date
+                  Record Count by Visit Date (months &lt;{MIN_GROUP_SIZE} suppressed)
                 </div>
                 <div className="min-h-[280px] flex-1">
                   {monthlyData.length === 0 ? (
                     <div className="flex h-full items-center justify-center text-xs text-slate-400">
-                      No parseable Visit Date values found in filtered rows.
+                      {monthlyResult.suppressedMonths > 0
+                        ? `${monthlyResult.suppressedMonths} month(s) suppressed (${monthlyResult.suppressedCount} case(s) below ${MIN_GROUP_SIZE}).`
+                        : 'No parseable Visit Date values found in filtered rows.'}
                     </div>
                   ) : (
                     <ResponsiveContainer width="100%" height="100%">
@@ -1383,125 +1571,147 @@ export function OverviewView({
                     </ResponsiveContainer>
                   )}
                 </div>
+                {monthlyResult.suppressedMonths > 0 && monthlyData.length > 0 && (
+                  <p className="mt-1 text-[10.5px] text-slate-500 dark:text-slate-400">
+                    {monthlyResult.suppressedMonths} month(s) with fewer than {MIN_GROUP_SIZE} cases (
+                    {monthlyResult.suppressedCount} total) omitted for small-group suppression.
+                  </p>
+                )}
               </div>
             </div>
 
             {/* Row 2: Sex Pie Chart (Left) | Age Distribution Bar Chart (Right) */}
             <div className="grid gap-6 p-5 lg:grid-cols-12">
               <div className="flex items-center justify-center lg:col-span-5">
-                <div className="flex w-full flex-wrap items-center justify-center gap-4">
-                  <div className="h-64 w-64 shrink-0">
-                    <ResponsiveContainer width="100%" height="100%">
-                      <PieChart>
-                        <Pie
-                          data={sexData}
-                          dataKey="value"
-                          nameKey="name"
-                          cx="50%"
-                          cy="50%"
-                          outerRadius={108}
-                          startAngle={90}
-                          endAngle={-270}
-                          labelLine={false}
-                          label={({
-                            cx,
-                            cy,
-                            midAngle,
-                            innerRadius,
-                            outerRadius,
-                            percent,
-                          }: {
-                            cx?: number;
-                            cy?: number;
-                            midAngle?: number;
-                            innerRadius?: number;
-                            outerRadius?: number;
-                            percent?: number;
-                          }) => {
-                            if (
-                              cx === undefined ||
-                              cy === undefined ||
-                              midAngle === undefined ||
-                              innerRadius === undefined ||
-                              outerRadius === undefined ||
-                              percent === undefined ||
-                              percent < 0.05
-                            ) {
-                              return null;
-                            }
-                            const radius = innerRadius + (outerRadius - innerRadius) * 0.55;
-                            const rad = Math.PI / 180;
-                            const x = cx + radius * Math.cos(-midAngle * rad);
-                            const y = cy + radius * Math.sin(-midAngle * rad);
-                            return (
-                              <text
-                                x={x}
-                                y={y}
-                                fill="#0f172a"
-                                textAnchor="middle"
-                                dominantBaseline="central"
-                                fontSize={12}
-                                fontWeight={600}
-                              >
-                                {`${(percent * 100).toFixed(1)}%`}
-                              </text>
-                            );
-                          }}
-                        >
-                          {sexData.map((entry, idx) => {
-                            const lower = entry.name.toLowerCase();
-                            const fill =
-                              lower === 'female'
-                                ? BLUE
-                                : lower === 'male'
-                                  ? ORANGE
-                                  : idx % 2 === 0
-                                    ? '#14b8a6'
-                                    : '#64748b';
-                            return <Cell key={entry.name} fill={fill} />;
-                          })}
-                        </Pie>
-                        <Tooltip
-                          formatter={(value: unknown, name: unknown) => {
-                            const n = Number(value ?? 0);
-                            const pct = filteredPatients.length
-                              ? ((n / filteredPatients.length) * 100).toFixed(1)
-                              : '0.0';
-                            return [`${n} (${pct}%)`, String(name)];
-                          }}
-                          contentStyle={{
-                            borderRadius: '0.5rem',
-                            border: '1px solid #cbd5e1',
-                            fontSize: '12px',
-                          }}
-                        />
-                      </PieChart>
-                    </ResponsiveContainer>
+                {sexSummary.binarySuppressed ? (
+                  <div className="flex h-64 w-full flex-col items-center justify-center rounded-xl border border-dashed border-slate-200 bg-slate-50 px-6 text-center dark:border-slate-700 dark:bg-slate-800/40">
+                    <div className="text-xs font-bold text-slate-700 dark:text-slate-200">
+                      Sex Distribution — {SUPPRESSED_LABEL}
+                    </div>
+                    <p className="mt-1.5 text-[11px] leading-5 text-slate-500 dark:text-slate-400">
+                      Breakdown hidden because at least one non-zero group has fewer than {MIN_GROUP_SIZE}{' '}
+                      cases (total: {sexSummary.suppressedCount}).
+                    </p>
                   </div>
+                ) : (
+                  <div className="flex w-full flex-wrap items-center justify-center gap-4">
+                    <div className="h-64 w-64 shrink-0">
+                      <ResponsiveContainer width="100%" height="100%">
+                        <PieChart>
+                          <Pie
+                            data={sexData}
+                            dataKey="value"
+                            nameKey="name"
+                            cx="50%"
+                            cy="50%"
+                            outerRadius={108}
+                            startAngle={90}
+                            endAngle={-270}
+                            labelLine={false}
+                            label={({
+                              cx,
+                              cy,
+                              midAngle,
+                              innerRadius,
+                              outerRadius,
+                              percent,
+                            }: {
+                              cx?: number;
+                              cy?: number;
+                              midAngle?: number;
+                              innerRadius?: number;
+                              outerRadius?: number;
+                              percent?: number;
+                            }) => {
+                              if (
+                                cx === undefined ||
+                                cy === undefined ||
+                                midAngle === undefined ||
+                                innerRadius === undefined ||
+                                outerRadius === undefined ||
+                                percent === undefined ||
+                                percent < 0.05
+                              ) {
+                                return null;
+                              }
+                              const radius = innerRadius + (outerRadius - innerRadius) * 0.55;
+                              const rad = Math.PI / 180;
+                              const x = cx + radius * Math.cos(-midAngle * rad);
+                              const y = cy + radius * Math.sin(-midAngle * rad);
+                              return (
+                                <text
+                                  x={x}
+                                  y={y}
+                                  fill="#0f172a"
+                                  textAnchor="middle"
+                                  dominantBaseline="central"
+                                  fontSize={12}
+                                  fontWeight={600}
+                                >
+                                  {`${(percent * 100).toFixed(1)}%`}
+                                </text>
+                              );
+                            }}
+                          >
+                            {sexData.map((entry, idx) => {
+                              const lower = entry.name.toLowerCase();
+                              const fill =
+                                entry.name === SUPPRESSED_LABEL
+                                  ? '#94a3b8'
+                                  : lower === 'female'
+                                    ? BLUE
+                                    : lower === 'male'
+                                      ? ORANGE
+                                      : idx % 2 === 0
+                                        ? '#14b8a6'
+                                        : '#64748b';
+                              return <Cell key={entry.name} fill={fill} />;
+                            })}
+                          </Pie>
+                          <Tooltip
+                            formatter={(value: unknown, name: unknown) => {
+                              const n = Number(value ?? 0);
+                              const pct = filteredPatients.length
+                                ? ((n / filteredPatients.length) * 100).toFixed(1)
+                                : '0.0';
+                              return [`${n} (${pct}%)`, String(name)];
+                            }}
+                            contentStyle={{
+                              borderRadius: '0.5rem',
+                              border: '1px solid #cbd5e1',
+                              fontSize: '12px',
+                            }}
+                          />
+                        </PieChart>
+                      </ResponsiveContainer>
+                    </div>
 
-                  <div className="space-y-2">
-                    {sexData.map((entry, idx) => {
-                      const lower = entry.name.toLowerCase();
-                      const dotClass =
-                        lower === 'female'
-                          ? 'bg-[#4285F4]'
-                          : lower === 'male'
-                            ? 'bg-[#F59E0B]'
-                            : idx % 2 === 0
-                              ? 'bg-teal-500'
-                              : 'bg-slate-500';
-                      return (
-                        <div key={entry.name} className="flex items-center gap-2 text-xs whitespace-nowrap">
-                          <span className={`h-2.5 w-2.5 shrink-0 rounded-full ${dotClass}`} />
-                          <span className="font-medium text-slate-700 dark:text-slate-200">
-                            {entry.name}
-                          </span>
-                          <span className="text-slate-400 tabular-nums">({entry.value})</span>
-                        </div>
-                      );
-                    })}
+                    <div className="space-y-2">
+                      {sexData.map((entry, idx) => {
+                        const lower = entry.name.toLowerCase();
+                        const dotClass =
+                          entry.name === SUPPRESSED_LABEL
+                            ? 'bg-slate-400'
+                            : lower === 'female'
+                              ? 'bg-[#4285F4]'
+                              : lower === 'male'
+                                ? 'bg-[#F59E0B]'
+                                : idx % 2 === 0
+                                  ? 'bg-teal-500'
+                                  : 'bg-slate-500';
+                        return (
+                          <div key={entry.name} className="flex items-center gap-2 text-xs whitespace-nowrap">
+                            <span className={`h-2.5 w-2.5 shrink-0 rounded-full ${dotClass}`} />
+                            <span className="font-medium text-slate-700 dark:text-slate-200">
+                              {entry.name}
+                            </span>
+                            <span className="text-slate-400 tabular-nums">({entry.value})</span>
+                          </div>
+                        );
+                      })}
+                    </div>
                   </div>
-                </div>
+                )}
               </div>
 
               <div className="lg:col-span-7">
@@ -1516,6 +1726,10 @@ export function OverviewView({
                       <span className="inline-flex items-center gap-1 text-[10px] font-medium text-slate-500 dark:text-slate-400">
                         <span className="inline-block h-2.5 w-2.5 rounded-[2px] bg-[#EF4444]" />
                         Red flag
+                      </span>
+                      <span className="inline-flex items-center gap-1 text-[10px] font-medium text-slate-500 dark:text-slate-400">
+                        <span className="inline-block h-2.5 w-2.5 rounded-[2px] bg-slate-400" />
+                        {SUPPRESSED_LABEL} / split hidden
                       </span>
                     </div>
                     {ageSummary && (
@@ -1572,6 +1786,7 @@ export function OverviewView({
                       onClick={(state) => {
                         if (ageChartMode !== 'groups' || !state?.activeLabel) return;
                         const clicked = String(state.activeLabel);
+                        if (clicked === SUPPRESSED_LABEL) return;
                         setAgeGroupFilter((prev) => (prev === clicked ? 'All' : clicked));
                         setPage(0);
                       }}
@@ -1605,20 +1820,18 @@ export function OverviewView({
                         cursor={{ fill: 'rgba(66, 133, 244, 0.08)' }}
                         content={({ active, payload }) => {
                           if (!active || !payload || payload.length === 0) return null;
-                          const row = payload[0].payload as {
-                            label: string;
-                            nonRedFlag: number;
-                            redFlag: number;
-                            total: number;
-                            pct: string;
-                          };
+                          const row = payload[0].payload as AgeChartRow;
                           const rfRate = row.total
                             ? ((row.redFlag / row.total) * 100).toFixed(0)
                             : '0';
                           return (
                             <div className="rounded-xl border border-slate-200 bg-white p-3 text-xs shadow-lg dark:border-slate-700 dark:bg-slate-900">
                               <div className="font-bold text-slate-900 dark:text-white">
-                                {ageChartMode === 'groups' ? `Age ${row.label}` : `Age ${row.label} yrs`}
+                                {row.isSuppressedBucket
+                                  ? SUPPRESSED_LABEL
+                                  : ageChartMode === 'groups'
+                                    ? `Age ${row.label}`
+                                    : `Age ${row.label} yrs`}
                               </div>
                               <div className="mt-1.5 space-y-1 text-[11px] tabular-nums">
                                 <div className="flex items-center justify-between gap-4">
@@ -1627,24 +1840,34 @@ export function OverviewView({
                                     {row.total} ({row.pct}%)
                                   </span>
                                 </div>
-                                <div className="flex items-center justify-between gap-4">
-                                  <span className="flex items-center gap-1.5 text-slate-600 dark:text-slate-300">
-                                    <span className="h-2 w-2 rounded-full bg-[#4285F4]" />
-                                    Non-red flag
-                                  </span>
-                                  <span className="font-semibold text-blue-700 dark:text-blue-300">
-                                    {row.nonRedFlag}
-                                  </span>
-                                </div>
-                                <div className="flex items-center justify-between gap-4">
-                                  <span className="flex items-center gap-1.5 text-slate-600 dark:text-slate-300">
-                                    <span className="h-2 w-2 rounded-full bg-[#EF4444]" />
-                                    Red flag
-                                  </span>
-                                  <span className="font-semibold text-red-600 dark:text-red-400">
-                                    {row.redFlag} ({rfRate}%)
-                                  </span>
-                                </div>
+                                {row.suppressedSplit ? (
+                                  <div className="text-[10.5px] text-slate-500 dark:text-slate-400">
+                                    {row.isSuppressedBucket
+                                      ? `Combined total of age groups with <${MIN_GROUP_SIZE} cases.`
+                                      : `Risk split suppressed (<${MIN_GROUP_SIZE} in subgroup).`}
+                                  </div>
+                                ) : (
+                                  <>
+                                    <div className="flex items-center justify-between gap-4">
+                                      <span className="flex items-center gap-1.5 text-slate-600 dark:text-slate-300">
+                                        <span className="h-2 w-2 rounded-full bg-[#4285F4]" />
+                                        Non-red flag
+                                      </span>
+                                      <span className="font-semibold text-blue-700 dark:text-blue-300">
+                                        {row.nonRedFlag}
+                                      </span>
+                                    </div>
+                                    <div className="flex items-center justify-between gap-4">
+                                      <span className="flex items-center gap-1.5 text-slate-600 dark:text-slate-300">
+                                        <span className="h-2 w-2 rounded-full bg-[#EF4444]" />
+                                        Red flag
+                                      </span>
+                                      <span className="font-semibold text-red-600 dark:text-red-400">
+                                        {row.redFlag} ({rfRate}%)
+                                      </span>
+                                    </div>
+                                  </>
+                                )}
                               </div>
                             </div>
                           );
@@ -1654,14 +1877,21 @@ export function OverviewView({
                         dataKey="nonRedFlag"
                         stackId="age"
                         fill="url(#ageBlueGrad)"
-                        maxBarSize={ageChartMode === 'groups' ? 54 : 18}
+                        maxBarSize={ageChartMode === 'groups' ? 54 : 28}
                         radius={[0, 0, 0, 0]}
                       />
                       <Bar
                         dataKey="redFlag"
                         stackId="age"
                         fill="url(#ageRedGrad)"
-                        maxBarSize={ageChartMode === 'groups' ? 54 : 18}
+                        maxBarSize={ageChartMode === 'groups' ? 54 : 28}
+                        radius={[6, 6, 0, 0]}
+                      />
+                      <Bar
+                        dataKey="suppressed"
+                        stackId="age"
+                        fill="#94a3b8"
+                        maxBarSize={ageChartMode === 'groups' ? 54 : 28}
                         radius={[6, 6, 0, 0]}
                       >
                         {ageChartMode === 'groups' && (
@@ -1684,8 +1914,16 @@ export function OverviewView({
             {/* Row 3: Red Flag Cases Table (Exact columns from screenshot) */}
             <div className="p-0">
               <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 bg-slate-50/70 px-5 py-3 dark:border-slate-800 dark:bg-slate-800/40">
-                <div className="text-xs font-semibold text-slate-700 dark:text-slate-200">
-                  Red Flag Cases ({searchedRedFlags.length})
+                <div>
+                  <div className="flex flex-wrap items-center gap-2 text-xs font-semibold text-slate-700 dark:text-slate-200">
+                    <span>Red Flag Cases — Synthetic Demo QA ({searchedRedFlags.length})</span>
+                    <span className="rounded-md border border-amber-300 bg-amber-50 px-1.5 py-0.5 text-[10px] font-bold text-amber-900 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200">
+                      Synthetic Only · Not Real Patients
+                    </span>
+                  </div>
+                  <p className="mt-0.5 text-[10.5px] text-slate-500 dark:text-slate-400">
+                    Row-level academic QA review records only — excluded from aggregate AI snapshots and never for patient care.
+                  </p>
                 </div>
                 <input
                   value={tableSearch}
@@ -1693,7 +1931,7 @@ export function OverviewView({
                     setTableSearch(e.target.value);
                     setPage(0);
                   }}
-                  placeholder="Search Patient ID, diagnosis, red flag, action…"
+                  placeholder="Search synthetic Patient ID, diagnosis, red flag…"
                   className="w-72 max-w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs outline-none focus:border-blue-500 dark:border-slate-600 dark:bg-slate-900"
                 />
               </div>
@@ -1841,8 +2079,48 @@ export function OverviewView({
           )}
         </Panel>
 
-        <Panel title="Cases by anatomical region" sub="Derived from Main Complaint">
-          <Bars items={regionCounts} limit={5} />
+        <Panel
+          title="Cases by anatomical region"
+          sub={
+            hasStructuredRegions
+              ? `Structured Anatomical_Region · <${MIN_GROUP_SIZE} suppressed`
+              : 'Unavailable · no structured column'
+          }
+        >
+          {hasStructuredRegions ? (
+            <Bars items={regionCounts} limit={5} />
+          ) : (
+            <div className="space-y-2.5 text-xs leading-5 text-slate-600 dark:text-slate-300">
+              <div className="rounded-xl border border-dashed border-slate-200 bg-slate-50 p-3 dark:border-slate-700 dark:bg-slate-900/50">
+                <div className="font-bold text-slate-800 dark:text-slate-100">
+                  Unavailable in audited source schema
+                </div>
+                <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
+                  No structured <code>Anatomical_Region</code> column exists in the external cases
+                  sheet. Values are intentionally not derived from free-text{' '}
+                  <code>Main Complaint</code>.
+                </p>
+              </div>
+              <div className="space-y-1.5 pt-1">
+                <div className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                  Other unavailable KPI metrics
+                </div>
+                {UNAVAILABLE_KPI_METRICS.filter((m) => m.key !== 'anatomicalRegion').map((m) => (
+                  <div
+                    key={m.key}
+                    className="flex items-center justify-between gap-2 rounded-lg border border-slate-200 px-2.5 py-1.5 text-[11px] dark:border-slate-700"
+                  >
+                    <span className="font-medium text-slate-700 dark:text-slate-200">
+                      {isAr ? m.labelAr : m.labelEn}
+                    </span>
+                    <span className="font-semibold text-amber-700 dark:text-amber-300">
+                      {isAr ? 'غير متاح' : 'Unavailable'}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
         </Panel>
 
         <Panel title="AI data consultation" sub="Server-side Gemini · aggregate data only">

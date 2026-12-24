@@ -750,7 +750,11 @@ export function ConsultationView({ onOpenPrescriptions }: ConsultationViewProps)
                     <ul className="list-disc space-y-1.5 ps-4 text-xs leading-5 text-amber-900 dark:text-amber-200">
                       {(result.medicationSafetyChecks ?? []).map((x, i) => <li key={i}>{x}</li>)}
                     </ul>
-                    <p className="mt-2 text-[11px] text-slate-500">{isAr ? 'لا تُعد هذه توصية دوائية؛ يلزم تحقق الطبيب.' : 'Not a medication recommendation; clinician verification is required.'}</p>
+                    <p className="mt-2 text-[11px] text-slate-500">
+                      {isAr
+                        ? 'لا تُعد هذه توصية دوائية؛ يلزم تحقق الطبيب.'
+                        : 'Not a medication recommendation; clinician verification is required.'}
+                    </p>
                   </Panel>
                   <Panel title={`4. ${isAr ? 'المعلومات السريرية الناقصة' : 'Missing Clinical Information'}`}>
                     <ul className="list-disc space-y-1.5 ps-4 text-xs leading-5 text-amber-900 dark:text-amber-200">

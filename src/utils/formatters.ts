@@ -1,4 +1,3 @@
-import { AnatomicalRegion } from '../types/ortho';
 
 export const DEMO_ELIGIBLE_REGEX = /^ORTHO-00[34]$/;
 
@@ -43,23 +42,6 @@ export const tone = (value: unknown): string => {
   }
   return 'border-slate-200 bg-slate-100 text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200';
 };
-
-/**
- * Exact anatomical region mapper preserved from ortho_cases_45 ingestion logic.
- */
-export function classifyAnatomicalRegion(complaintRaw: string): AnatomicalRegion {
-  const complaint = String(complaintRaw ?? '').toLowerCase();
-  if (/knee/.test(complaint)) return 'Knee';
-  if (/hip/.test(complaint)) return 'Hip';
-  if (/shoulder/.test(complaint)) return 'Shoulder';
-  if (/elbow/.test(complaint)) return 'Elbow';
-  if (/wrist|forearm|finger|hand|thumb/.test(complaint)) return 'Hand / wrist';
-  if (/ankle|foot|achilles|calf/.test(complaint)) return 'Lower leg / ankle';
-  if (/neck/.test(complaint)) return 'Neck';
-  if (/back|sciatica|saddle/.test(complaint)) return 'Back / spine';
-  if (/leg/.test(complaint)) return 'Leg';
-  return 'Other';
-}
 
 export function isDemoEligibleCase(caseId: unknown): boolean {
   return DEMO_ELIGIBLE_REGEX.test(String(caseId ?? '').trim());

@@ -279,7 +279,11 @@ export function PrescriptionsView({ sheetPatients = [], sheetDoctors = [] }: Pre
       if (!row) return;
       const pid = clean(row.Case_ID || row['Case ID'] || row.Patient_ID, `DOC-${row._row ?? idx + 1}`);
       const diagnosis = clean(
-        row.Working_Diagnosis || row['Working Diagnosis'] || row.Suspected_Diagnosis || row.Diagnosis,
+        row['Primary working diagnosis'] ||
+          row.Working_Diagnosis ||
+          row['Working Diagnosis'] ||
+          row.Suspected_Diagnosis ||
+          row.Diagnosis,
         ''
       );
       const phone = clean(row.Phone || row['Phone Number'] || row.Contact, '');
@@ -836,7 +840,10 @@ export function PrescriptionsView({ sheetPatients = [], sheetDoctors = [] }: Pre
                     <optgroup label={isAr ? 'نماذج الطبيب (Google Sheets)' : `Doctor_Responses (${sheetDoctors.length})`}>
                       {sheetDoctors.map((row, idx) => {
                         const pid = clean(row.Case_ID || row['Case ID'] || row.Patient_ID, `DOC-${row._row ?? idx + 1}`);
-                        const diag = clean(row.Working_Diagnosis || row.Diagnosis, '');
+                        const diag = clean(
+                          row['Primary working diagnosis'] || row.Working_Diagnosis || row.Diagnosis,
+                          ''
+                        );
                         return (
                           <option key={`doc-${pid}-${idx}`} value={`doc:${idx}`}>
                             {pid}{diag ? ` — ${diag.slice(0, 36)}` : ''}

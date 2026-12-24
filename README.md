@@ -29,6 +29,11 @@ Shareable academic prototype dashboard backed by server-side Google Sheets acces
 - `POST /api/consult` — server-side Gemini consultation using a server-built aggregate snapshot (rate-limited).
 - `POST /api/signoff` — mutex-serialized demo review write-back restricted strictly to `ORTHO-003` and `ORTHO-004`.
 
+## Aggregate Privacy & Unavailable Metrics
+
+- **Small-group suppression (`< 3`):** Aggregate charts, summaries, and the server-side AI snapshot suppress groups with fewer than 3 cases (combining them into `Suppressed (<3)` or suppressing binary chart splits when any non-zero slice is below 3).
+- **No free-text metric derivation:** `Anatomical_Region` is no longer inferred from unstructured `Main Complaint` text. In the audited external cases schema, **Anatomical Region**, **Pain Score**, and **Trauma Flag** are unavailable and labeled as such until structured columns are added to the source spreadsheet.
+
 ## Safety and project documentation
 
 - [Implementation baseline](docs/IMPLEMENTATION_BASELINE.md)
@@ -43,7 +48,7 @@ Shareable academic prototype dashboard backed by server-side Google Sheets acces
 - [Workflow test plan](docs/WORKFLOW_TEST_PLAN.md)
 - [TA demo runbook and tool justification](docs/DEMO_RUNBOOK_AND_TOOL_JUSTIFICATION.md)
 
-The referral draft extension uses columns T:V of `SOAP_Reports`. Add row-1 headers `Referral_Status`, `Referral_Draft`, and `Referral_QA` before publishing the SOAP workflow draft. The referral is source-bound, is not sent, and requires clinician review.
+The referral draft extension uses columns `T:V` of `SOAP_Reports` (`Referral_Status`, `Referral_Draft`, and `Referral_QA`). The referral is source-bound, is not sent, and requires clinician review.
 
 ## Security boundary
 

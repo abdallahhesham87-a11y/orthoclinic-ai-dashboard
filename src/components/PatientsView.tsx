@@ -55,8 +55,26 @@ interface UnifiedPatient {
 }
 
 function isRedFlagRow(r: SheetRow): boolean {
-  const status = String(r['Red Flag Status'] ?? r.Red_Flag_Status ?? '').trim().toUpperCase();
+  const status = String(
+    r['Red Flag Status'] ??
+      r.Red_Flag_Status ??
+      r['Are there red flags requiring escalation?'] ??
+      ''
+  )
+    .trim()
+    .toUpperCase();
+  if (status.startsWith('NO ') || status === 'NO' || status === 'FALSE' || status === 'CLEAR' || status === 'NONE') {
+    return false;
+  }
   return status === 'YES' || status === 'TRUE' || status === 'FLAGGED' || status === 'URGENT';
+}
+
+function isSoapRedFlag(statusRaw: unknown): boolean {
+  const s = String(statusRaw ?? '').trim().toLowerCase();
+  if (!s || s.startsWith('no red flag') || s.startsWith('no ') || s === 'no' || s === 'clear' || s === 'none') {
+    return false;
+  }
+  return s.includes('flagged') || s.includes('urgent') || s === 'yes' || s === 'true';
 }
 
 export function PatientsView({
@@ -147,17 +165,24 @@ export function PatientsView({
           id,
           source: 'Doctor Form',
           diagnosis: clean(
-            d.Working_Diagnosis || d['Working Diagnosis'] || d.Suspected_Diagnosis || d.Diagnosis,
+            d['Primary working diagnosis'] ||
+              d.Working_Diagnosis ||
+              d['Working Diagnosis'] ||
+              d.Suspected_Diagnosis ||
+              d.Diagnosis,
             'Submitted via Doctor Form'
           ),
           region: clean(d.Anatomical_Region || d.Region, 'Not recorded'),
           age: clean(d.Age, '—'),
           sex: clean(d.Sex, '—'),
-          visitDate: clean(d.Timestamp || d.Assessment_Date, '—'),
+          visitDate: clean(d['Encounter date'] || d.Encounter_Date || d.Assessment_Date || d.Timestamp, '—'),
           redFlag: isRedFlagRow(d),
-          redFlagDetails: clean(d.Red_Flags || d['Red Flag Assessment'], 'Verify in Doctor_Responses'),
+          redFlagDetails: clean(
+            d['Are there red flags requiring escalation?'] || d.Red_Flags || d['Red Flag Assessment'],
+            'Verify in Doctor_Responses'
+          ),
           complaint: clean(d.Chief_Complaint || d['Main Complaint'], 'See Doctor_Responses sheet'),
-          action: 'Review form submission',
+          action: clean(d['Referral or escalation plan'] || d.Referral_Plan, 'Review form submission'),
           linkedReports: [],
           linkedDoctorRows: [d],
         });
@@ -178,7 +203,7 @@ export function PatientsView({
           age: '—',
           sex: '—',
           visitDate: clean(r.Generated_At, '—'),
-          redFlag: String(r.Red_Flag_Status ?? '').toLowerCase().includes('flag'),
+          redFlag: isSoapRedFlag(r.Red_Flag_Status),
           redFlagDetails: clean(r.Red_Flag_Status, 'Check SOAP safety status'),
           complaint: 'See linked SOAP draft',
           action: clean(r.Review_Status, 'Pending doctor review'),
@@ -690,9 +715,12 @@ export function PatientsView({
                         detail: selected.complaint,
                       },
                       ...selected.linkedDoctorRows.map((d) => ({
-                        date: clean(d.Timestamp || d.Assessment_Date, '—'),
+                        date: clean(d['Encounter date'] || d.Encounter_Date || d.Assessment_Date || d.Timestamp, '—'),
                         title: isAr ? 'نموذج تقييم الطبيب' : 'Doctor_Responses submission',
-                        detail: clean(d.Working_Diagnosis || d.Diagnosis, 'Doctor assessment logged'),
+                        detail: clean(
+                          d['Primary working diagnosis'] || d.Working_Diagnosis || d.Diagnosis,
+                          'Doctor assessment logged'
+                        ),
                       })),
                       ...selected.linkedReports.map((r) => ({
                         date: clean(r.Generated_At, '—'),

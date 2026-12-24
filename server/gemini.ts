@@ -1,4 +1,5 @@
 import { GoogleGenAI } from '@google/genai';
+import { getAgeGroup, MIN_GROUP_SIZE, SUPPRESSED_LABEL } from '../src/utils/privacy.ts';
 import type { DashboardDataPayload, SheetRow } from './sheets.ts';
 
 const SYSTEM_INSTRUCTION =
@@ -6,8 +7,7 @@ const SYSTEM_INSTRUCTION =
 
 const CLINICAL_CONSULT_INSTRUCTION =
   'You are OrthoClinic AI, an academic orthopedic clinical decision-support and educational assistant. You are NOT an autonomous diagnostic or prescribing system. Analyze ONLY the clinician-supplied synthetic/de-identified case details. Rules:\n' +
-  '1. Strictly distinguish supplied information, missing information, clinical inference, and verified evidence.\n' +
-  '1a. For each plausible differential, identify findings that support it AND findings that contradict it or are absent; do not treat absent data as a negative finding.\n' +
+  '1. Strictly distinguish between (a) supplied information, (b) missing information, (c) clinical inference, and (d) verified evidence.\n' +
   '2. NEVER invent physical examination findings, imaging/lab results, patient history, drug doses, or fake PMIDs/DOIs/numeric guideline thresholds (for example, do NOT attribute numeric CTS-6 cutoffs to AAOS 2024).\n' +
   '3. NEVER present a speculative diagnosis as confirmed. Use cautious phrasing ("consider", "evaluate for", "cannot exclude").\n' +
   '4. Do NOT prescribe specific medication doses or authorize procedures/discharge.\n' +
@@ -70,8 +70,12 @@ function countField(rows: SheetRow[], key: string): [string, number][] {
     counts[val] = (counts[val] || 0) + 1;
   }
   const visible = Object.entries(counts).filter(([, count]) => count >= 3);
-  const suppressed = Object.entries(counts).filter(([, count]) => count < 3).reduce((sum, [, count]) => sum + count, 0);
-  return [...visible, ...(suppressed > 0 ? [['Suppressed (<3)', suppressed] as [string, number]] : [])].sort((a, b) => b[1] - a[1]);
+  const suppressed = Object.entries(counts)
+    .filter(([, count]) => count < 3)
+    .reduce((sum, [, count]) => sum + count, 0);
+  return [...visible, ...(suppressed > 0 ? [['Suppressed (<3)', suppressed] as [string, number]] : [])].sort(
+    (a, b) => b[1] - a[1]
+  );
 }
 
 export function buildAggregateSnapshot(data: DashboardDataPayload) {
@@ -79,29 +83,16 @@ export function buildAggregateSnapshot(data: DashboardDataPayload) {
 
   const ageGroupCounts: Record<string, number> = {};
   for (const r of patients) {
-    const raw = String(r.Age ?? '').trim();
-    const n = Number(raw);
-    const group =
-      !raw || !Number.isFinite(n)
-        ? 'Not recorded'
-        : n < 18
-          ? 'Under 18'
-          : n < 30
-            ? '18–29'
-            : n < 40
-              ? '30–39'
-              : n < 50
-                ? '40–49'
-                : n < 60
-                  ? '50–59'
-                  : n < 70
-                    ? '60–69'
-                    : '70+';
+    const group = getAgeGroup(r.Age);
     ageGroupCounts[group] = (ageGroupCounts[group] || 0) + 1;
   }
-  const ageGroups = Object.entries(ageGroupCounts).filter(([, n]) => n >= 3);
-  const suppressedAge = Object.entries(ageGroupCounts).filter(([, n]) => n < 3).reduce((sum, [, n]) => sum + n, 0);
-  if (suppressedAge > 0) ageGroups.push(['Suppressed (<3)', suppressedAge]);
+  const ageGroups: [string, number][] = Object.entries(ageGroupCounts).filter(
+    ([, n]) => n >= MIN_GROUP_SIZE
+  );
+  const suppressedAge = Object.entries(ageGroupCounts)
+    .filter(([, n]) => n < MIN_GROUP_SIZE)
+    .reduce((sum, [, n]) => sum + n, 0);
+  if (suppressedAge > 0) ageGroups.push([SUPPRESSED_LABEL, suppressedAge]);
   ageGroups.sort((a, b) => b[1] - a[1]);
 
   const monthCounts: Record<string, number> = {};
@@ -113,12 +104,22 @@ export function buildAggregateSnapshot(data: DashboardDataPayload) {
       : `${parsed.getFullYear()}-${String(parsed.getMonth() + 1).padStart(2, '0')}`;
     monthCounts[m] = (monthCounts[m] || 0) + 1;
   }
-  const monthlyTrend = Object.entries(monthCounts).filter(([, n]) => n >= 3).sort((a, b) => a[0].localeCompare(b[0]));
+  const visibleMonths: [string, number | string][] = Object.entries(monthCounts)
+    .filter(([, n]) => n >= MIN_GROUP_SIZE)
+    .sort((a, b) => a[0].localeCompare(b[0]));
+  const hasSuppressedMonths = Object.values(monthCounts).some((n) => n > 0 && n < MIN_GROUP_SIZE);
+  const monthlyTrend: [string, number | string][] = hasSuppressedMonths
+    ? [...visibleMonths, [SUPPRESSED_LABEL, SUPPRESSED_LABEL]]
+    : visibleMonths;
 
   const redFlagCount = patients.filter((r) => {
     const status = String(r['Red Flag Status'] ?? r.Red_Flag_Status ?? '').trim().toLowerCase();
-    if (status === 'yes' || status === 'true' || status.includes('flag') || status.includes('urgent')) return true;
-    if (status === 'no' || status === 'false' || status === 'clear' || status === 'none') return false;
+    if (status === 'yes' || status === 'true' || status.includes('flag') || status.includes('urgent')) {
+      return true;
+    }
+    if (status === 'no' || status === 'false' || status === 'clear' || status === 'none') {
+      return false;
+    }
     return /urgent|red flag|cauda equina|compartment|absent distal pulse|open fracture|necrotising|rupture|weight loss/i.test(
       String(r.Red_Flags ?? r['Red Flag Details'] ?? '')
     );
@@ -135,7 +136,8 @@ export function buildAggregateSnapshot(data: DashboardDataPayload) {
     sexDistribution: countField(patients, 'Sex'),
     ageGroups,
     monthlyTrend,
-    privacyNote: 'Small aggregate groups below 3 are suppressed; no case IDs, dates, or red-flag narratives are sent to aggregate AI.',
+    privacyNote:
+      'Small aggregate groups below 3 are suppressed; monthly buckets with fewer than 3 cases are represented as Suppressed (<3) without exposing counts, month labels, or underlying records. No case IDs, dates, or red-flag narratives are sent to aggregate AI.',
   };
 }
 
@@ -264,8 +266,16 @@ export async function runStructuredClinicalConsult(
             },
           },
           supportingFeatures: { type: 'array', items: { type: 'string' } },
-          contradictingOrAbsentFeatures: { type: 'array', items: { type: 'string' }, description: 'Features that contradict a differential or are not documented; distinguish these clearly.' },
-          medicationSafetyChecks: { type: 'array', items: { type: 'string' }, description: 'Medication/allergy reconciliation checks; no drug or dose recommendations.' },
+          contradictingOrAbsentFeatures: {
+            type: 'array',
+            items: { type: 'string' },
+            description: 'Features that contradict a differential or are not documented; distinguish these clearly.',
+          },
+          medicationSafetyChecks: {
+            type: 'array',
+            items: { type: 'string' },
+            description: 'Medication/allergy reconciliation checks; no drug or dose recommendations.',
+          },
           missingInformation: { type: 'array', items: { type: 'string' } },
           examRecommendations: { type: 'array', items: { type: 'string' } },
           investigationsToConsider: { type: 'array', items: { type: 'string' } },
