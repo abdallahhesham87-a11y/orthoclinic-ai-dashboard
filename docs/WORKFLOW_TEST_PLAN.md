@@ -27,3 +27,19 @@ Timestamp, workflow/version, run ID, case ID/report ID where applicable, status,
 
 ## Email subscriptions
 Do not activate unverified addresses. Verification tokens should be single-use and expire. Digests should contain aggregate counts only and no patient-identifiable details.
+
+
+## Execution record — 24 December 2026
+| Test | Result | Evidence / limitation |
+|---|---|---|
+| SOAP draft dry-run, ORTHO-003 | PASS | Matching synthetic patient intake found; referral preview produced from doctor-entered referral reason; no AI call, email or Sheets write |
+| Daily Digest draft dry-run | BLOCKED | Google Sheets connector cannot resolve worksheet in shared external workbook; read failed with "Requested entity was not found" |
+| TypeScript check | PASS | GitHub Actions CI run #26 |
+| Synthetic bias/privacy fixture structure | PASS | GitHub Actions CI run #26 |
+| Vite production build | PASS | GitHub Actions CI run #26 |
+| Full SOAP AI generation | NOT RUN | Would call AI and write to the connected Sheets account; standard-tier entitlement and write-side effects need separate validation |
+| Daily Digest email delivery | NOT RUN | No email test; external workbook read is blocked |
+| Weekly Guideline Watch | NOT RUN | Standard-tier cost/availability not verified; workflow writes a log row |
+| Published workflow replacements | NOT PERMITTED | All published workflows remain unchanged |
+
+A green CI run validates TypeScript, fixture structure and frontend build only. It does not prove clinical correctness, external connector access, email delivery, Zapier runtime behavior, authentication or production security.
