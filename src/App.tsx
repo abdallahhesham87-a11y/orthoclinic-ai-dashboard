@@ -245,8 +245,11 @@ function OrthoClinicInner() {
       });
     }
 
+    const reports = Array.isArray(clinicData.reports) ? clinicData.reports : [];
+    const patients = Array.isArray(clinicData.patients) ? clinicData.patients : [];
+
     if (notifPrefs.pendingReviews && canAccessView(activeRole, 'reports')) {
-      clinicData.reports.forEach((r) => {
+      reports.forEach((r) => {
         const st = String(r.Review_Status ?? '').toLowerCase();
         if (!st.includes('signed') && !st.includes('reviewed')) {
           items.push({
@@ -262,7 +265,7 @@ function OrthoClinicInner() {
     }
 
     if (notifPrefs.redFlags && canViewPatientName(activeRole)) {
-      clinicData.patients
+      patients
         .filter((p) => {
           const st = String(p['Red Flag Status'] ?? p.Red_Flag_Status ?? '').toLowerCase();
           return st.includes('yes') || st.includes('flag') || st.includes('urgent');
@@ -282,7 +285,7 @@ function OrthoClinicInner() {
 
     if (notifPrefs.followUps) {
       const today = new Date().toISOString().slice(0, 10);
-      followUps
+      (Array.isArray(followUps) ? followUps : [])
         .filter((f) => (f.status === 'Pending' && f.dueDate < today) || f.status === 'Missed')
         .forEach((f) => {
           items.push({
@@ -302,8 +305,11 @@ function OrthoClinicInner() {
   const searchHits = useMemo<SearchHit[]>(() => {
     if (!clinicData) return [];
     const hits: SearchHit[] = [];
+    const patients = Array.isArray(clinicData.patients) ? clinicData.patients : [];
+    const reports = Array.isArray(clinicData.reports) ? clinicData.reports : [];
+    const projectTables = clinicData.projectTables ?? {};
 
-    clinicData.patients.forEach((p) => {
+    patients.forEach((p) => {
       const pid = clean(p['Patient ID'] || p.Case_ID, '');
       if (pid) {
         hits.push({
@@ -317,7 +323,7 @@ function OrthoClinicInner() {
       }
     });
 
-    clinicData.reports.forEach((r) => {
+    reports.forEach((r) => {
       const rid = clean(r.Report_ID, '');
       if (rid) {
         hits.push({
@@ -331,7 +337,7 @@ function OrthoClinicInner() {
       }
     });
 
-    (clinicData.projectTables.Clinical_Pathways ?? []).forEach((row) => {
+    (projectTables.Clinical_Pathways ?? []).forEach((row) => {
       const title = clean(row.Pathway_Title || row.Disease_Group, '');
       if (title) {
         hits.push({
@@ -344,7 +350,7 @@ function OrthoClinicInner() {
       }
     });
 
-    (clinicData.projectTables.Phase1_Prompt_Library ?? []).forEach((row) => {
+    (projectTables.Phase1_Prompt_Library ?? []).forEach((row) => {
       const pid = clean(row.Prompt_ID, `Prompt ${row._row}`);
       hits.push({
         id: `pr-${row._row}`,
@@ -355,7 +361,7 @@ function OrthoClinicInner() {
       });
     });
 
-    localPatients.forEach((p) => {
+    (Array.isArray(localPatients) ? localPatients : []).forEach((p) => {
       const safeLabel = maskPatientName(p.fullNameEn || p.fullNameAr, p.id, activeRole, isAr);
       hits.push({
         id: `lpat-${p.id}`,
@@ -369,7 +375,7 @@ function OrthoClinicInner() {
     });
 
     if (canAccessView(activeRole, 'favourites')) {
-      medications.forEach((m) => {
+      (Array.isArray(medications) ? medications : []).forEach((m) => {
         hits.push({
           id: `med-${m.id}`,
           group: 'guideline',
@@ -381,12 +387,12 @@ function OrthoClinicInner() {
     }
 
     if (canAccessView(activeRole, 'prescriptions')) {
-      prescriptions.forEach((rx) => {
+      (Array.isArray(prescriptions) ? prescriptions : []).forEach((rx) => {
         hits.push({
           id: `rx-${rx.id}`,
           group: 'report',
           title: `${rx.id} — ${rx.patientNameEn || rx.patientNameAr || 'Draft'}`,
-          subtitle: `${rx.date} · ${rx.items.length} item(s)`,
+          subtitle: `${rx.date} · ${(rx.items ?? []).length} item(s)`,
           view: 'prescriptions',
         });
       });
@@ -515,6 +521,9 @@ function OrthoClinicInner() {
           onGoToScheduling={() => navigate('scheduling')}
           onGoToFollowups={() => navigate('followups')}
           onOpenPrescriptions={() => navigate('prescriptions')}
+          onCaseCreated={async () => {
+            await loadData(true);
+          }}
         />
       )}
 

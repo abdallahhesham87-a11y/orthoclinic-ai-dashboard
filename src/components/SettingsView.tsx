@@ -9,6 +9,7 @@ import { DEPLOYMENT_BLOCKERS } from '../data/registers';
 import { escapeHtml } from '../utils/print';
 import { Panel } from './ClinicUI';
 import { PrintActionButton } from './PrintButton';
+import { ReviewerNotificationsPanel } from './ReviewerNotificationsPanel';
 
 interface SettingsViewProps {
   theme: 'light' | 'dark';
@@ -463,6 +464,11 @@ export function SettingsView({ theme, onToggleTheme, casesWarning, onOpenTerms }
               'Powers /api/consult (aggregate Q&A) and /api/clinical-consult (store: false).'
             )}
             {statusRow(
+              'Zapier Red-Flag Alert Webhook (Server-side)',
+              health?.redFlagWebhookConfigured,
+              'Minimal event POST on new explicit Red_Flag_Status = YES cases. URL stays server-side only.'
+            )}
+            {statusRow(
               'Zapier Automations (External)',
               false,
               'SOAP drafter, daily digest, weekly guideline watch live outside this app.'
@@ -485,6 +491,9 @@ export function SettingsView({ theme, onToggleTheme, casesWarning, onOpenTerms }
           </div>
         </Panel>
       </div>
+
+      {/* Reviewer Notification Subscriptions (Email_Subscriptions A:G) */}
+      <ReviewerNotificationsPanel />
 
       {/* Tool Justification Table */}
       <Panel

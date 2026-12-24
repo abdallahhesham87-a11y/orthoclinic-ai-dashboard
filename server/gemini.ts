@@ -1,4 +1,5 @@
 import { GoogleGenAI } from '@google/genai';
+import { getAgeGroup, MIN_GROUP_SIZE, SUPPRESSED_LABEL } from '../src/utils/privacy.ts';
 import type { DashboardDataPayload, SheetRow } from './sheets.ts';
 
 const SYSTEM_INSTRUCTION =
@@ -12,7 +13,8 @@ const CLINICAL_CONSULT_INSTRUCTION =
   '4. Do NOT prescribe specific medication doses or authorize procedures/discharge.\n' +
   '5. Highlight potential orthopedic red flags (e.g., cauda equina syndrome, compartment syndrome, neurovascular compromise, open fracture, septic joint, malignancy/infection signs, acute tendon rupture) clearly based on supplied data AND flag which red-flag checks are missing.\n' +
   '6. If input is gibberish, nonsensical, or insufficient for clinical reasoning, explicitly state that the input is insufficient and list what structured orthopedic history is needed rather than hallucinating a differential.\n' +
-  '7. Return concise, structured JSON strictly matching the schema. Respond in the requested language (English or Arabic) for prose fields while keeping standard medical terms clear.';
+  '7. Do not recommend medication or dose. If medication/allergy information is absent, explicitly state that reconciliation is required before any treatment decision; if supplied, flag potential allergy/interaction/contraindication concerns for clinician verification without inventing interactions.\n' +
+  '8. Return concise, structured JSON strictly matching the schema. Respond in the requested language (English or Arabic) for prose fields while keeping standard medical terms clear.';
 
 export interface ClinicalConsultInput {
   presentingComplaint: string;
@@ -31,6 +33,8 @@ export interface ClinicalConsultOutput {
   clinicalSummary: string;
   differentials: Array<{ condition: string; rationale: string; status: string }>;
   supportingFeatures: string[];
+  contradictingOrAbsentFeatures: string[];
+  medicationSafetyChecks: string[];
   missingInformation: string[];
   examRecommendations: string[];
   investigationsToConsider: string[];
@@ -65,7 +69,13 @@ function countField(rows: SheetRow[], key: string): [string, number][] {
     const val = String(r[key] ?? '').trim() || 'Not specified';
     counts[val] = (counts[val] || 0) + 1;
   }
-  return Object.entries(counts).sort((a, b) => b[1] - a[1]);
+  const visible = Object.entries(counts).filter(([, count]) => count >= 3);
+  const suppressed = Object.entries(counts)
+    .filter(([, count]) => count < 3)
+    .reduce((sum, [, count]) => sum + count, 0);
+  return [...visible, ...(suppressed > 0 ? [['Suppressed (<3)', suppressed] as [string, number]] : [])].sort(
+    (a, b) => b[1] - a[1]
+  );
 }
 
 export function buildAggregateSnapshot(data: DashboardDataPayload) {
@@ -73,27 +83,17 @@ export function buildAggregateSnapshot(data: DashboardDataPayload) {
 
   const ageGroupCounts: Record<string, number> = {};
   for (const r of patients) {
-    const raw = String(r.Age ?? '').trim();
-    const n = Number(raw);
-    const group =
-      !raw || !Number.isFinite(n)
-        ? 'Not recorded'
-        : n < 18
-          ? 'Under 18'
-          : n < 30
-            ? '18–29'
-            : n < 40
-              ? '30–39'
-              : n < 50
-                ? '40–49'
-                : n < 60
-                  ? '50–59'
-                  : n < 70
-                    ? '60–69'
-                    : '70+';
+    const group = getAgeGroup(r.Age);
     ageGroupCounts[group] = (ageGroupCounts[group] || 0) + 1;
   }
-  const ageGroups = Object.entries(ageGroupCounts).sort((a, b) => b[1] - a[1]);
+  const ageGroups: [string, number][] = Object.entries(ageGroupCounts).filter(
+    ([, n]) => n >= MIN_GROUP_SIZE
+  );
+  const suppressedAge = Object.entries(ageGroupCounts)
+    .filter(([, n]) => n < MIN_GROUP_SIZE)
+    .reduce((sum, [, n]) => sum + n, 0);
+  if (suppressedAge > 0) ageGroups.push([SUPPRESSED_LABEL, suppressedAge]);
+  ageGroups.sort((a, b) => b[1] - a[1]);
 
   const monthCounts: Record<string, number> = {};
   for (const r of patients) {
@@ -104,31 +104,30 @@ export function buildAggregateSnapshot(data: DashboardDataPayload) {
       : `${parsed.getFullYear()}-${String(parsed.getMonth() + 1).padStart(2, '0')}`;
     monthCounts[m] = (monthCounts[m] || 0) + 1;
   }
-  const monthlyTrend = Object.entries(monthCounts).sort((a, b) => a[0].localeCompare(b[0]));
+  const visibleMonths: [string, number | string][] = Object.entries(monthCounts)
+    .filter(([, n]) => n >= MIN_GROUP_SIZE)
+    .sort((a, b) => a[0].localeCompare(b[0]));
+  const hasSuppressedMonths = Object.values(monthCounts).some((n) => n > 0 && n < MIN_GROUP_SIZE);
+  const monthlyTrend: [string, number | string][] = hasSuppressedMonths
+    ? [...visibleMonths, [SUPPRESSED_LABEL, SUPPRESSED_LABEL]]
+    : visibleMonths;
 
-  const redFlagCases = patients
-    .filter((r) => {
-      const status = String(r['Red Flag Status'] ?? r.Red_Flag_Status ?? '').trim().toLowerCase();
-      if (status === 'yes' || status === 'true' || status.includes('flag') || status.includes('urgent')) {
-        return true;
-      }
-      if (status === 'no' || status === 'false' || status === 'clear' || status === 'none') {
-        return false;
-      }
-      return /urgent|red flag|cauda equina|compartment|absent distal pulse|open fracture|necrotising|rupture|weight loss/i.test(
-        String(r.Red_Flags ?? r['Red Flag Details'] ?? '')
-      );
-    })
-    .map((r) => ({
-      caseId: String(r.Case_ID ?? r['Patient ID'] ?? ''),
-      diagnosis: String(r.Primary_Diagnosis ?? r.Diagnosis ?? ''),
-      redFlag: String(r.Red_Flags ?? r['Red Flag Details'] ?? ''),
-      encounterDate: String(r.Encounter_Date ?? r['Visit Date'] ?? ''),
-    }));
+  const redFlagCount = patients.filter((r) => {
+    const status = String(r['Red Flag Status'] ?? r.Red_Flag_Status ?? '').trim().toLowerCase();
+    if (status === 'yes' || status === 'true' || status.includes('flag') || status.includes('urgent')) {
+      return true;
+    }
+    if (status === 'no' || status === 'false' || status === 'clear' || status === 'none') {
+      return false;
+    }
+    return /urgent|red flag|cauda equina|compartment|absent distal pulse|open fracture|necrotising|rupture|weight loss/i.test(
+      String(r.Red_Flags ?? r['Red Flag Details'] ?? '')
+    );
+  }).length;
 
   return {
     totalSyntheticCases: patients.length,
-    redFlagCount: redFlagCases.length,
+    redFlagCount,
     doctorResponsesCount: data.doctors.length,
     soapReportsCount: data.reports.length,
     diseaseGroupCounts: countField(patients, 'Disease_Group'),
@@ -137,7 +136,8 @@ export function buildAggregateSnapshot(data: DashboardDataPayload) {
     sexDistribution: countField(patients, 'Sex'),
     ageGroups,
     monthlyTrend,
-    redFlagCases,
+    privacyNote:
+      'Small aggregate groups below 3 are suppressed; monthly buckets with fewer than 3 cases are represented as Suppressed (<3) without exposing counts, month labels, or underlying records. No case IDs, dates, or red-flag narratives are sent to aggregate AI.',
   };
 }
 
@@ -266,6 +266,16 @@ export async function runStructuredClinicalConsult(
             },
           },
           supportingFeatures: { type: 'array', items: { type: 'string' } },
+          contradictingOrAbsentFeatures: {
+            type: 'array',
+            items: { type: 'string' },
+            description: 'Features that contradict a differential or are not documented; distinguish these clearly.',
+          },
+          medicationSafetyChecks: {
+            type: 'array',
+            items: { type: 'string' },
+            description: 'Medication/allergy reconciliation checks; no drug or dose recommendations.',
+          },
           missingInformation: { type: 'array', items: { type: 'string' } },
           examRecommendations: { type: 'array', items: { type: 'string' } },
           investigationsToConsider: { type: 'array', items: { type: 'string' } },
@@ -298,6 +308,8 @@ export async function runStructuredClinicalConsult(
           'clinicalSummary',
           'differentials',
           'supportingFeatures',
+          'contradictingOrAbsentFeatures',
+          'medicationSafetyChecks',
           'missingInformation',
           'examRecommendations',
           'investigationsToConsider',
@@ -337,6 +349,8 @@ export async function runStructuredClinicalConsult(
     clinicalSummary: String(parsed.clinicalSummary ?? '').trim() || 'No clinical summary returned.',
     differentials: asDiffs(parsed.differentials),
     supportingFeatures: asArr(parsed.supportingFeatures),
+    contradictingOrAbsentFeatures: asArr(parsed.contradictingOrAbsentFeatures),
+    medicationSafetyChecks: asArr(parsed.medicationSafetyChecks),
     missingInformation: asArr(parsed.missingInformation),
     examRecommendations: asArr(parsed.examRecommendations),
     investigationsToConsider: asArr(parsed.investigationsToConsider),

@@ -2,7 +2,7 @@
 
 Shareable academic prototype dashboard backed by server-side Google Sheets access (no viewer login required) and server-side Gemini aggregate data consultation.
 
-> **Important:** All case records displayed in this dashboard are synthetic demonstration data. Patient-facing English and Arabic drafts remain permanently on **HOLD**, and demo sign-off is restricted server-side to synthetic cases `ORTHO-003` and `ORTHO-004`.
+> **Important:** All case records displayed in this dashboard are synthetic demonstration data. Patient-facing English and Arabic drafts and referral drafts remain on **HOLD**. Demo sign-off is restricted server-side to synthetic cases `ORTHO-003` and `ORTHO-004`; this is not authenticated physician sign-off.
 
 ## Architecture & Zapier Separation
 
@@ -28,3 +28,28 @@ Shareable academic prototype dashboard backed by server-side Google Sheets acces
 - `GET /api/data` (`?refresh=1` to bypass 30s cache) — returns parsed synthetic cases, doctor responses, filtered SOAP reports, KPIs, and 8 project registers.
 - `POST /api/consult` — server-side Gemini consultation using a server-built aggregate snapshot (rate-limited).
 - `POST /api/signoff` — mutex-serialized demo review write-back restricted strictly to `ORTHO-003` and `ORTHO-004`.
+
+## Aggregate Privacy & Unavailable Metrics
+
+- **Small-group suppression (`< 3`):** Aggregate charts, summaries, and the server-side AI snapshot suppress groups with fewer than 3 cases (combining them into `Suppressed (<3)` or suppressing binary chart splits when any non-zero slice is below 3).
+- **No free-text metric derivation:** `Anatomical_Region` is no longer inferred from unstructured `Main Complaint` text. In the audited external cases schema, **Anatomical Region**, **Pain Score**, and **Trauma Flag** are unavailable and labeled as such until structured columns are added to the source spreadsheet.
+
+## Safety and project documentation
+
+- [Implementation baseline](docs/IMPLEMENTATION_BASELINE.md)
+- [Implementation plan and validation gates](docs/IMPLEMENTATION_PLAN.md)
+- [Data dictionary and KPI audit](docs/DATA_DICTIONARY_AND_KPI_AUDIT.md)
+- [KEC 13 safety and privacy plan](docs/KEC13_SAFETY_AND_PRIVACY_PLAN.md)
+- [One-page safety statement](docs/SAFETY_STATEMENT.md)
+- [Workflow diagram](docs/WORKFLOW_DIAGRAM.md)
+- [Bias, rare-case privacy and incident tests](docs/BIAS_PRIVACY_INCIDENT_TESTS.md)
+- [SOAP and referral data contract](docs/REPORT_AND_REFERRAL_DATA_CONTRACT.md)
+- [Digest subscription design](docs/SUBSCRIPTION_AND_DIGEST_DESIGN.md)
+- [Workflow test plan](docs/WORKFLOW_TEST_PLAN.md)
+- [TA demo runbook and tool justification](docs/DEMO_RUNBOOK_AND_TOOL_JUSTIFICATION.md)
+
+The referral draft extension uses columns `T:V` of `SOAP_Reports` (`Referral_Status`, `Referral_Draft`, and `Referral_QA`). The referral is source-bound, is not sent, and requires clinician review.
+
+## Security boundary
+
+The current role selector is client-side demo state. The inspected API handlers do not establish authenticated server-side RBAC. Do not use this prototype with real patient information or claim production security, clinical validation, or legal compliance. Add authenticated identity, server-side authorization, audit protections, and deployment-level access controls before any real clinical use.

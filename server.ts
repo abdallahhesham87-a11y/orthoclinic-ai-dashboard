@@ -9,14 +9,22 @@ import {
 } from './server/gemini.ts';
 import {
   CASES_TAB,
+  createSyntheticCase,
   fetchDashboardData,
   fetchSheetMeta,
   isServiceAccountConfigured,
   recordDemoSignoff,
   ServiceAccountNotConfiguredError,
   SheetsApiError,
+  unsubscribeEmail,
+  upsertEmailSubscription,
   ValidationError,
 } from './server/sheets.ts';
+import {
+  buildDashboardUrl,
+  isRedFlagWebhookConfigured,
+  sendRedFlagWebhook,
+} from './server/webhook.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -28,17 +36,27 @@ const isProduction = process.env.NODE_ENV === 'production';
 const CONSULT_LIMIT = 10;
 const CONSULT_WINDOW_MS = 60_000;
 const consultBuckets = new Map<string, number[]>();
+const mutationBuckets = new Map<string, number[]>();
 
-function isConsultRateLimited(ip: string): boolean {
+function isRateLimited(
+  buckets: Map<string, number[]>,
+  key: string,
+  limit: number,
+  windowMs: number
+): boolean {
   const now = Date.now();
-  const timestamps = (consultBuckets.get(ip) ?? []).filter((t) => now - t < CONSULT_WINDOW_MS);
-  if (timestamps.length >= CONSULT_LIMIT) {
-    consultBuckets.set(ip, timestamps);
+  const timestamps = (buckets.get(key) ?? []).filter((t) => now - t < windowMs);
+  if (timestamps.length >= limit) {
+    buckets.set(key, timestamps);
     return true;
   }
   timestamps.push(now);
-  consultBuckets.set(ip, timestamps);
+  buckets.set(key, timestamps);
   return false;
+}
+
+function isConsultRateLimited(ip: string): boolean {
+  return isRateLimited(consultBuckets, ip, CONSULT_LIMIT, CONSULT_WINDOW_MS);
 }
 
 function sendKnownError(res: Response, err: unknown, fallbackMessage: string) {
@@ -77,6 +95,7 @@ async function startServer() {
       sheetsReachable,
       geminiConfigured,
       serviceAccountConfigured,
+      redFlagWebhookConfigured: isRedFlagWebhookConfigured(),
       casesTab: CASES_TAB,
     });
   });
@@ -192,6 +211,73 @@ async function startServer() {
       return res.json(result);
     } catch (err) {
       sendKnownError(res, err, 'Sign-off could not be saved.');
+    }
+  });
+
+  app.post('/api/cases', async (req: Request, res: Response) => {
+    const clientIp = req.ip || req.socket.remoteAddress || 'unknown';
+    if (isRateLimited(mutationBuckets, `cases:${clientIp}`, 20, 60_000)) {
+      return res.status(429).json({
+        error: 'Rate limit exceeded. Please wait a minute before adding another case.',
+      });
+    }
+
+    try {
+      const created = await createSyntheticCase(req.body);
+      const reqOrigin =
+        typeof req.headers.origin === 'string'
+          ? req.headers.origin
+          : `${req.protocol}://${req.get('host') ?? ''}`;
+      const dashboardUrl = buildDashboardUrl(process.env.APP_URL, reqOrigin);
+
+      const webhook =
+        created.redFlagStatus === 'YES'
+          ? await sendRedFlagWebhook({
+              caseId: created.caseId,
+              redFlagStatus: created.redFlagStatus,
+              isSynthetic: created.isSynthetic,
+              dashboardUrl,
+            })
+          : { attempted: false, sent: false, reason: 'not_red_flag' };
+
+      return res.status(201).json({
+        ...created,
+        webhook,
+      });
+    } catch (err) {
+      sendKnownError(res, err, 'Case could not be saved.');
+    }
+  });
+
+  app.post('/api/subscriptions', async (req: Request, res: Response) => {
+    const clientIp = req.ip || req.socket.remoteAddress || 'unknown';
+    if (isRateLimited(mutationBuckets, `subs:${clientIp}`, 15, 60_000)) {
+      return res.status(429).json({
+        error: 'Rate limit exceeded. Please wait a minute before updating subscriptions.',
+      });
+    }
+
+    try {
+      const result = await upsertEmailSubscription(req.body);
+      return res.json(result);
+    } catch (err) {
+      sendKnownError(res, err, 'Subscription could not be saved.');
+    }
+  });
+
+  app.post('/api/subscriptions/unsubscribe', async (req: Request, res: Response) => {
+    const clientIp = req.ip || req.socket.remoteAddress || 'unknown';
+    if (isRateLimited(mutationBuckets, `subs:${clientIp}`, 15, 60_000)) {
+      return res.status(429).json({
+        error: 'Rate limit exceeded. Please wait a minute before updating subscriptions.',
+      });
+    }
+
+    try {
+      const result = await unsubscribeEmail(req.body);
+      return res.json(result);
+    } catch (err) {
+      sendKnownError(res, err, 'Unsubscribe could not be saved.');
     }
   });
 

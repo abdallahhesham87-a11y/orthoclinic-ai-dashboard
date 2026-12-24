@@ -4,6 +4,7 @@ import {
   fetchSheetMeta,
   isServiceAccountConfigured,
 } from '../server/sheets.ts';
+import { isRedFlagWebhookConfigured } from '../server/webhook.ts';
 
 interface VercelLikeReq {
   method?: string;
@@ -37,6 +38,7 @@ export default async function handler(req: VercelLikeReq, res: VercelLikeRes) {
     sheetsReachable,
     geminiConfigured,
     serviceAccountConfigured,
+    redFlagWebhookConfigured: isRedFlagWebhookConfigured(),
     casesTab: CASES_TAB,
   });
 }
