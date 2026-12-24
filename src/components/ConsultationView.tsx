@@ -741,6 +741,17 @@ export function ConsultationView({ onOpenPrescriptions }: ConsultationViewProps)
                       {result.supportingFeatures.map((x, i) => <li key={i}>{x}</li>)}
                     </ul>
                   </Panel>
+                  <Panel title={`3A. ${isAr ? 'المؤشرات المناقضة أو غير الموثقة' : 'Contradicting / Not-Documented Features'}`}>
+                    <ul className="list-disc space-y-1.5 ps-4 text-xs leading-5 text-amber-900 dark:text-amber-200">
+                      {(result.contradictingOrAbsentFeatures ?? []).map((x, i) => <li key={i}>{x}</li>)}
+                    </ul>
+                  </Panel>
+                  <Panel title={`3B. ${isAr ? 'مراجعة الأدوية والحساسية' : 'Medication & Allergy Safety Checks'}'}>
+                    <ul className="list-disc space-y-1.5 ps-4 text-xs leading-5 text-amber-900 dark:text-amber-200">
+                      {(result.medicationSafetyChecks ?? []).map((x, i) => <li key={i}>{x}</li>)}
+                    </ul>
+                    <p className="mt-2 text-[11px] text-slate-500">{isAr ? 'لا تُعد هذه توصية دوائية؛ يلزم تحقق الطبيب.' : 'Not a medication recommendation; clinician verification is required.'}</p>
+                  </Panel>
                   <Panel title={`4. ${isAr ? 'المعلومات السريرية الناقصة' : 'Missing Clinical Information'}`}>
                     <ul className="list-disc space-y-1.5 ps-4 text-xs leading-5 text-amber-900 dark:text-amber-200">
                       {result.missingInformation.map((x, i) => <li key={i}>{x}</li>)}
