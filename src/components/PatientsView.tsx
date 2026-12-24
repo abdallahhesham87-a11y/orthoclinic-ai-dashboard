@@ -18,6 +18,7 @@ import { useWorkspace } from '../context/WorkspaceContext';
 import type { SheetRow } from '../lib/api';
 import { clean } from '../utils/formatters';
 import { canDocumentClinical, canPrescribe } from '../utils/permissions';
+import { AddCasePanel } from './AddCasePanel';
 import { Panel } from './ClinicUI';
 import { LocalPatientsPanel } from './LocalPatientsPanel';
 import { QrCodeModal } from './QrCodeModal';
@@ -34,6 +35,7 @@ interface PatientsViewProps {
   onGoToScheduling: () => void;
   onGoToFollowups: () => void;
   onOpenPrescriptions?: () => void;
+  onCaseCreated?: () => Promise<void> | void;
 }
 
 interface UnifiedPatient {
@@ -53,16 +55,8 @@ interface UnifiedPatient {
 }
 
 function isRedFlagRow(r: SheetRow): boolean {
-  const status = String(r['Red Flag Status'] ?? r.Red_Flag_Status ?? '').toLowerCase();
-  if (status.includes('yes') || status.includes('flag') || status.includes('urgent') || status.includes('true')) {
-    return true;
-  }
-  if (status.includes('no') || status.includes('clear') || status.includes('none')) {
-    return false;
-  }
-  return /urgent|red flag|cauda equina|compartment|absent distal pulse|open fracture|necrotising|rupture|weight loss/i.test(
-    String(r['Red Flag Details'] ?? r.Red_Flags ?? '')
-  );
+  const status = String(r['Red Flag Status'] ?? r.Red_Flag_Status ?? '').trim().toUpperCase();
+  return status === 'YES' || status === 'TRUE' || status === 'FLAGGED' || status === 'URGENT';
 }
 
 export function PatientsView({
@@ -75,6 +69,7 @@ export function PatientsView({
   onGoToScheduling,
   onGoToFollowups,
   onOpenPrescriptions,
+  onCaseCreated,
 }: PatientsViewProps) {
   const { isAr, t } = useLanguage();
   const { localPatients, queuePatientForRx, profile, activeRole } = useClinic();
@@ -307,6 +302,16 @@ export function PatientsView({
         <LocalPatientsPanel onOpenPrescriptions={onOpenPrescriptions} />
       ) : (
         <>
+      {onCaseCreated && (
+        <AddCasePanel
+          onCaseCreated={async (created) => {
+            await onCaseCreated();
+            setSelectedId(created.caseId);
+            setRegistryTab('sheets');
+          }}
+        />
+      )}
+
       {casesWarning && (
         <div className="flex items-start gap-2.5 rounded-xl border border-amber-200 bg-amber-50 p-3.5 text-xs leading-5 text-amber-900 dark:border-amber-900/70 dark:bg-amber-950/30 dark:text-amber-200">
           <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
