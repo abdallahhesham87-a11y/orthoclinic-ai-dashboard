@@ -61,6 +61,15 @@ function todayIso(): string {
   return new Date().toISOString().slice(0, 10);
 }
 
+function formatChannelSummary(res: CreateCaseResponse, isAr: boolean): string {
+  const ch = res.notification?.channels;
+  if (!ch || res.redFlagStatus !== 'YES') return '';
+  if (isAr) {
+    return `التطبيق: ${ch.in_app.status} · المالك: ${ch.owner_email.status} · المشتركون: ${ch.subscriber_emails.status} (${ch.subscriber_emails.sentCount}/${ch.subscriber_emails.eligibleCount}) · Webhook: ${ch.zapier_webhook.status}`;
+  }
+  return `In-app: ${ch.in_app.status} · Owner email: ${ch.owner_email.status} · Subscribers: ${ch.subscriber_emails.status} (${ch.subscriber_emails.sentCount}/${ch.subscriber_emails.eligibleCount}) · Webhook: ${ch.zapier_webhook.status}`;
+}
+
 function formatWebhookStatus(res: CreateCaseResponse, isAr: boolean): string {
   if (res.redFlagStatus !== 'YES') {
     return isAr
@@ -278,6 +287,9 @@ export function AddCasePanel({ onCaseCreated }: AddCasePanelProps) {
                 <span>· Red_Flag_Status = {lastCreated.redFlagStatus}</span>
               </div>
               <div className="mt-0.5 opacity-90">{formatWebhookStatus(lastCreated, isAr)}</div>
+              {formatChannelSummary(lastCreated, isAr) && (
+                <div className="mt-1 opacity-85">{formatChannelSummary(lastCreated, isAr)}</div>
+              )}
             </div>
           </div>
         )}

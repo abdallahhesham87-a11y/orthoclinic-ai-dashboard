@@ -193,18 +193,68 @@ export interface CreateCaseInput {
   isSynthetic: true;
 }
 
+export interface NotificationChannelSummary {
+  owner_email: { status: string; attempts: number; sentAt?: string; error?: string };
+  subscriber_emails: {
+    status: string;
+    attempts: number;
+    sentCount: number;
+    eligibleCount: number;
+    failedCount: number;
+    sentAt?: string;
+    error?: string;
+  };
+  in_app: { status: string; attempts: number; storedAt?: string; error?: string };
+  zapier_webhook: {
+    status: string;
+    attempts: number;
+    httpStatus?: number;
+    sentAt?: string;
+    error?: string;
+  };
+}
+
+export interface PersistentNotification {
+  eventId: string;
+  caseId: string;
+  eventType: 'new_case_red_flag' | 'transition_red_flag';
+  severity: string;
+  diagnosis: string;
+  eventDate: string;
+  isSynthetic: boolean;
+  dashboardUrl: string;
+  createdAt: string;
+  updatedAt: string;
+  isRead: boolean;
+  readAt?: string;
+  canOpenPatient: boolean;
+  delivery: NotificationChannelSummary;
+}
+
 export interface CreateCaseResponse {
   ok: true;
   caseId: string;
   redFlagStatus: 'YES' | 'NO';
   isSynthetic: true;
   createdAt: string;
+  diagnosis?: string;
+  severity?: string;
+  visitDate?: string;
   updatedRange?: string;
   webhook: {
     attempted: boolean;
     sent: boolean;
     status?: number;
     reason?: string;
+  };
+  notification?: {
+    triggered: boolean;
+    reason?: string;
+    eventId?: string;
+    eventType?: string;
+    isDuplicateRetry?: boolean;
+    stored?: boolean;
+    channels?: NotificationChannelSummary;
   };
 }
 
@@ -242,6 +292,40 @@ export async function subscribeReviewer(
     throw new Error(body?.error || 'Subscription could not be saved.');
   }
   return body as SubscriptionResponse;
+}
+
+export async function fetchPersistentNotifications(
+  role: 'physician' | 'receptionist' | 'admin'
+): Promise<{ notifications: PersistentNotification[]; warning?: string }> {
+  const res = await fetch(`/api/notifications?role=${encodeURIComponent(role)}`);
+  const contentType = res.headers.get('content-type') || '';
+  if (!res.ok || !contentType.includes('application/json')) {
+    return { notifications: [] };
+  }
+  const body = (await res.json().catch(() => null)) as {
+    notifications?: unknown;
+    warning?: unknown;
+  } | null;
+  if (!body || !Array.isArray(body.notifications)) {
+    return { notifications: [] };
+  }
+  return {
+    notifications: body.notifications as PersistentNotification[],
+    ...(typeof body.warning === 'string' ? { warning: body.warning } : {}),
+  };
+}
+
+export async function markPersistentNotificationsRead(
+  eventIds: string[],
+  role: 'physician' | 'receptionist' | 'admin'
+): Promise<boolean> {
+  if (!eventIds.length) return true;
+  const res = await fetch('/api/notifications/read', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ eventIds, role }),
+  });
+  return res.ok;
 }
 
 export async function unsubscribeReviewer(email: string): Promise<SubscriptionResponse> {

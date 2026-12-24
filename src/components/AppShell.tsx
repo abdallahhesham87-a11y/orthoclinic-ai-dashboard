@@ -42,6 +42,11 @@ export interface AppNotification {
   reportId?: string;
   patientId?: string;
   localPatientId?: string;
+  severity?: string;
+  eventDate?: string;
+  deliverySummary?: string;
+  canOpenPatient?: boolean;
+  isPersistent?: boolean;
 }
 
 export interface SearchHit {
@@ -534,13 +539,26 @@ export function AppShell({
                                       : 'bg-teal-500'
                               }`}
                             />
-                            <div className="min-w-0">
-                              <div className="text-xs font-semibold text-slate-900 dark:text-white">
-                                {n.title}
+                            <div className="min-w-0 flex-1">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span className="text-xs font-semibold text-slate-900 dark:text-white">
+                                  {n.title}
+                                </span>
+                                {n.type === 'red-flag' && n.severity && (
+                                  <span className="rounded bg-rose-100 px-1.5 py-0.5 text-[9px] font-bold uppercase text-rose-700 dark:bg-rose-950/70 dark:text-rose-300">
+                                    {n.severity}
+                                  </span>
+                                )}
                               </div>
                               <div className="mt-0.5 text-[11px] leading-4 text-slate-500 dark:text-slate-400">
                                 {n.detail}
                               </div>
+                              {(n.eventDate || n.deliverySummary) && (
+                                <div className="mt-1 flex flex-wrap items-center gap-2 text-[10px] text-slate-400 dark:text-slate-500">
+                                  {n.eventDate && <span>{n.eventDate}</span>}
+                                  {n.deliverySummary && <span>{n.deliverySummary}</span>}
+                                </div>
+                              )}
                             </div>
                           </button>
                         );

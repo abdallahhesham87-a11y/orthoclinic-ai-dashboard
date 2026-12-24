@@ -4,6 +4,7 @@ import {
   fetchSheetMeta,
   isServiceAccountConfigured,
 } from '../server/sheets.ts';
+import { isEmailDeliveryConfigured, resolveOwnerEmail } from '../server/notifications.ts';
 import { isRedFlagWebhookConfigured } from '../server/webhook.ts';
 
 interface VercelLikeReq {
@@ -39,6 +40,8 @@ export default async function handler(req: VercelLikeReq, res: VercelLikeRes) {
     geminiConfigured,
     serviceAccountConfigured,
     redFlagWebhookConfigured: isRedFlagWebhookConfigured(),
+    ownerEmailConfigured: Boolean(resolveOwnerEmail()),
+    emailDeliveryConfigured: isEmailDeliveryConfigured(),
     casesTab: CASES_TAB,
   });
 }

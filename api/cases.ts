@@ -5,7 +5,8 @@ import {
   ValidationError,
 } from '../server/sheets.ts';
 import { createRateLimiter, extractClientIp } from '../server/rateLimit.ts';
-import { buildDashboardUrl, sendRedFlagWebhook } from '../server/webhook.ts';
+import { dispatchRedFlagNotification } from '../server/notifications.ts';
+import { buildDashboardUrl } from '../server/webhook.ts';
 
 const checkCasesLimit = createRateLimiter({ limit: 20, windowMs: 60_000 });
 
@@ -61,17 +62,29 @@ export default async function handler(req: VercelLikeReq, res: VercelLikeRes) {
       origin || (host ? `${proto}://${host}` : '')
     );
 
-    const webhook =
+    const notification =
       created.redFlagStatus === 'YES'
-        ? await sendRedFlagWebhook({
+        ? await dispatchRedFlagNotification({
             caseId: created.caseId,
             redFlagStatus: created.redFlagStatus,
+            severity: created.severity,
+            diagnosis: created.diagnosis,
+            eventDate: created.visitDate,
             isSynthetic: created.isSynthetic,
             dashboardUrl,
           })
-        : { attempted: false, sent: false, reason: 'not_red_flag' };
-
-    return res.status(201).json({ ...created, webhook });
+        : { triggered: false, reason: 'not_red_flag' };
+    const wh = notification.channels?.zapier_webhook;
+    const webhook =
+      created.redFlagStatus !== 'YES'
+        ? { attempted: false, sent: false, reason: 'not_red_flag' }
+        : {
+            attempted: wh ? wh.status !== 'not_configured' && wh.attempts > 0 : false,
+            sent: wh?.status === 'sent',
+            ...(wh?.httpStatus !== undefined ? { status: wh.httpStatus } : {}),
+            ...(wh?.error ? { reason: wh.error } : {}),
+          };
+    return res.status(201).json({ ...created, webhook, notification });
   } catch (err) {
     if (
       err instanceof ServiceAccountNotConfiguredError ||

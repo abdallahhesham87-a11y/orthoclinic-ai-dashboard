@@ -120,7 +120,7 @@ export function isServiceAccountConfigured(): boolean {
   return Boolean(process.env.GOOGLE_SERVICE_ACCOUNT_JSON?.trim());
 }
 
-function getSheetsClient() {
+export function getSheetsClient() {
   const credentials = parseServiceAccountCredentials();
   const auth = new google.auth.GoogleAuth({
     credentials,
@@ -235,13 +235,13 @@ export function mapDoctorRow(r: SheetRow): SheetRow {
   };
 }
 
-function extractHttpStatus(err: unknown): number {
+export function extractHttpStatus(err: unknown): number {
   const anyErr = err as { code?: number; status?: number; response?: { status?: number } };
   const s = anyErr?.response?.status ?? anyErr?.code ?? anyErr?.status;
   return typeof s === 'number' ? s : 502;
 }
 
-function columnIndexToA1(zeroBasedIndex: number): string {
+export function columnIndexToA1(zeroBasedIndex: number): string {
   let num = zeroBasedIndex + 1;
   let col = '';
   while (num > 0) {
@@ -548,6 +548,9 @@ export interface CreateCaseResult {
   redFlagStatus: 'YES' | 'NO';
   isSynthetic: true;
   createdAt: string;
+  diagnosis?: string;
+  severity?: string;
+  visitDate?: string;
   updatedRange?: string;
 }
 
@@ -852,6 +855,9 @@ export async function createSyntheticCase(
       redFlagStatus: validated.redFlagStatus,
       isSynthetic: true,
       createdAt: now.toISOString(),
+      diagnosis: validated.diagnosis,
+      severity: validated.severity,
+      visitDate: validated.visitDate,
       ...(updatedRange ? { updatedRange } : {}),
     };
   });
@@ -928,11 +934,15 @@ export function buildSubscriptionRowValues(
       h === 'explicit_consent' ||
       h === 'daily_enabled' ||
       h === 'weekly_enabled' ||
+      h === 'critical_red_flag_alerts' ||
       h === 'red_flag_alerts' ||
       h === 'alerts_enabled'
     ) {
       out.push(params.status === 'SUBSCRIBED' && params.consented ? 'YES' : 'NO');
-    } else if (h === 'subscribed_at' || h === 'created_at' || h === 'consent_at' || h === 'verified_at') {
+    } else if (h === 'verified_at') {
+      // Never fabricate email verification on opt-in; preserve existing verification timestamp only
+      out.push(prev);
+    } else if (h === 'subscribed_at' || h === 'created_at' || h === 'consent_at') {
       out.push(params.status === 'SUBSCRIBED' ? prev || params.subscribedAt : prev);
     } else if (h === 'unsubscribed_at') {
       out.push(params.status === 'UNSUBSCRIBED' ? params.unsubscribedAt : '');

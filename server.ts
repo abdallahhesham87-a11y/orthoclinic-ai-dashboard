@@ -21,9 +21,16 @@ import {
   ValidationError,
 } from './server/sheets.ts';
 import {
+  dispatchRedFlagNotification,
+  isEmailDeliveryConfigured,
+  listPersistentNotifications,
+  markPersistentNotificationsRead,
+  resolveOwnerEmail,
+  type ClinicRoleLike,
+} from './server/notifications.ts';
+import {
   buildDashboardUrl,
   isRedFlagWebhookConfigured,
-  sendRedFlagWebhook,
 } from './server/webhook.ts';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -96,6 +103,8 @@ async function startServer() {
       geminiConfigured,
       serviceAccountConfigured,
       redFlagWebhookConfigured: isRedFlagWebhookConfigured(),
+      ownerEmailConfigured: Boolean(resolveOwnerEmail()),
+      emailDeliveryConfigured: isEmailDeliveryConfigured(),
       casesTab: CASES_TAB,
     });
   });
@@ -230,19 +239,32 @@ async function startServer() {
           : `${req.protocol}://${req.get('host') ?? ''}`;
       const dashboardUrl = buildDashboardUrl(process.env.APP_URL, reqOrigin);
 
-      const webhook =
+      const notification =
         created.redFlagStatus === 'YES'
-          ? await sendRedFlagWebhook({
+          ? await dispatchRedFlagNotification({
               caseId: created.caseId,
               redFlagStatus: created.redFlagStatus,
+              severity: created.severity,
+              diagnosis: created.diagnosis,
+              eventDate: created.visitDate,
               isSynthetic: created.isSynthetic,
               dashboardUrl,
             })
-          : { attempted: false, sent: false, reason: 'not_red_flag' };
-
+          : { triggered: false, reason: 'not_red_flag' };
+      const wh = notification.channels?.zapier_webhook;
+      const webhook =
+        created.redFlagStatus !== 'YES'
+          ? { attempted: false, sent: false, reason: 'not_red_flag' }
+          : {
+              attempted: wh ? wh.status !== 'not_configured' && wh.attempts > 0 : false,
+              sent: wh?.status === 'sent',
+              ...(wh?.httpStatus !== undefined ? { status: wh.httpStatus } : {}),
+              ...(wh?.error ? { reason: wh.error } : {}),
+            };
       return res.status(201).json({
         ...created,
         webhook,
+        notification,
       });
     } catch (err) {
       sendKnownError(res, err, 'Case could not be saved.');
@@ -262,6 +284,50 @@ async function startServer() {
       return res.json(result);
     } catch (err) {
       sendKnownError(res, err, 'Subscription could not be saved.');
+    }
+  });
+
+  app.get('/api/notifications', async (req: Request, res: Response) => {
+    const clientIp = req.ip || req.socket.remoteAddress || 'unknown';
+    if (isRateLimited(mutationBuckets, `notif-get:${clientIp}`, 60, 60_000)) {
+      return res.status(429).json({ error: 'Rate limit exceeded. Please retry shortly.' });
+    }
+    try {
+      const roleRaw = String(req.query.role ?? '').trim().toLowerCase();
+      const role: ClinicRoleLike =
+        roleRaw === 'physician' || roleRaw === 'admin' ? roleRaw : 'receptionist';
+      const result = await listPersistentNotifications({ role });
+      return res.json(result);
+    } catch (err) {
+      sendKnownError(res, err, 'Could not load notifications.');
+    }
+  });
+
+  app.post('/api/notifications/read', async (req: Request, res: Response) => {
+    const clientIp = req.ip || req.socket.remoteAddress || 'unknown';
+    if (isRateLimited(mutationBuckets, `notif-read:${clientIp}`, 60, 60_000)) {
+      return res.status(429).json({ error: 'Rate limit exceeded. Please retry shortly.' });
+    }
+    try {
+      const roleRaw = String(req.body?.role ?? '').trim().toLowerCase();
+      const role: ClinicRoleLike =
+        roleRaw === 'physician' || roleRaw === 'admin' ? roleRaw : 'receptionist';
+      const idsRaw = Array.isArray(req.body?.eventIds)
+        ? req.body.eventIds
+        : typeof req.body?.eventId === 'string'
+          ? [req.body.eventId]
+          : [];
+      const eventIds = idsRaw
+        .map((x: unknown) => String(x ?? '').trim())
+        .filter((x: string) => x.length > 0 && x.length <= 128)
+        .slice(0, 100);
+      if (eventIds.length === 0) {
+        return res.status(400).json({ error: 'Provide eventId or eventIds to mark as read.' });
+      }
+      const result = await markPersistentNotificationsRead({ eventIds, role });
+      return res.json({ ok: true, ...result });
+    } catch (err) {
+      sendKnownError(res, err, 'Could not update notification read state.');
     }
   });
 

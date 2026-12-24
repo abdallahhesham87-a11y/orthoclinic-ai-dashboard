@@ -21,9 +21,12 @@ import { LanguageProvider, useLanguage } from './context/LanguageContext';
 import { WorkspaceProvider, useWorkspace } from './context/WorkspaceContext';
 import {
   fetchDashboardData,
+  fetchPersistentNotifications,
   fetchSheetMeta,
+  markPersistentNotificationsRead,
   postSignoff,
   type DashboardData,
+  type PersistentNotification,
   type SheetMeta,
   type SheetRow,
 } from './lib/api';
@@ -132,6 +135,7 @@ function OrthoClinicInner() {
   };
 
   const [clinicData, setClinicData] = useState<DashboardData | null>(null);
+  const [persistentNotifications, setPersistentNotifications] = useState<PersistentNotification[]>([]);
   const [sheetMeta, setSheetMeta] = useState<SheetMeta | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -202,9 +206,50 @@ function OrthoClinicInner() {
     }
   }, []);
 
+  const loadPersistentAlerts = useCallback(async () => {
+    try {
+      const res = await fetchPersistentNotifications(activeRole);
+      setPersistentNotifications(res.notifications);
+    } catch {
+      // Keep UI functional if backend notifications endpoint is unavailable
+    }
+  }, [activeRole]);
+
   useEffect(() => {
     void loadData(false);
   }, [loadData]);
+
+  useEffect(() => {
+    void loadPersistentAlerts();
+  }, [loadPersistentAlerts]);
+
+  const handleMarkNotificationRead = useCallback(
+    (id: string) => {
+      markNotificationRead(id);
+      if (id.startsWith('RF-')) {
+        setPersistentNotifications((prev) =>
+          prev.map((n) => (n.eventId === id ? { ...n, isRead: true } : n))
+        );
+        void markPersistentNotificationsRead([id], activeRole);
+      }
+    },
+    [markNotificationRead, activeRole]
+  );
+
+  const handleMarkAllNotificationsRead = useCallback(
+    (ids: string[]) => {
+      markAllNotificationsRead(ids);
+      const rfIds = ids.filter((id) => id.startsWith('RF-'));
+      if (rfIds.length > 0) {
+        const idSet = new Set(rfIds);
+        setPersistentNotifications((prev) =>
+          prev.map((n) => (idSet.has(n.eventId) ? { ...n, isRead: true } : n))
+        );
+        void markPersistentNotificationsRead(rfIds, activeRole);
+      }
+    },
+    [markAllNotificationsRead, activeRole]
+  );
 
   const handleSubmitDemoReview = async (report: SheetRow, reviewerName: string) => {
     await postSignoff({
@@ -286,8 +331,40 @@ function OrthoClinicInner() {
       });
     }
 
+    const seenRedNorm = new Set<string>();
+    if (notifPrefs.redFlags) {
+      persistentNotifications.forEach((pn) => {
+        const norm = normalizePatientId(pn.caseId);
+        if (norm && pn.canOpenPatient) seenRedNorm.add(norm);
+        const ownerStatus = pn.delivery.owner_email.status;
+        const subStatus = pn.delivery.subscriber_emails.status;
+        const whStatus = pn.delivery.zapier_webhook.status;
+        const deliverySummary =
+          isAr
+            ? `التطبيق: محفوظ · المالك: ${ownerStatus} · المشتركون: ${subStatus} · Webhook: ${whStatus}`
+            : `In-app: stored · Owner: ${ownerStatus} · Subs: ${subStatus} · Hook: ${whStatus}`;
+        items.push({
+          id: pn.eventId,
+          type: 'red-flag',
+          title: pn.canOpenPatient
+            ? isAr
+              ? `علامة حمراء: ${pn.caseId}`
+              : `Red flag: ${pn.caseId}`
+            : isAr
+              ? 'تنبيه علامة حمراء (مقيّد حسب الدور)'
+              : 'Red-flag alert (role-restricted)',
+          detail: pn.diagnosis,
+          actionView: pn.canOpenPatient ? 'patients' : 'overview',
+          patientId: pn.canOpenPatient ? pn.caseId : undefined,
+          severity: pn.severity,
+          eventDate: pn.eventDate,
+          deliverySummary,
+          canOpenPatient: pn.canOpenPatient,
+          isPersistent: true,
+        });
+      });
+    }
     if (notifPrefs.redFlags && canViewPatientName(activeRole)) {
-      const seenRedNorm = new Set<string>();
       patients.filter(isExplicitRedFlagRow).forEach((p) => {
         const pid = clean(p['Patient ID'] || p.Case_ID, String(p._row));
         const norm = normalizePatientId(pid);
@@ -333,7 +410,7 @@ function OrthoClinicInner() {
     }
 
     return items;
-  }, [clinicData, followUps, notifPrefs, isAr, activeRole]);
+  }, [clinicData, followUps, notifPrefs, isAr, activeRole, persistentNotifications]);
 
   // Global cross-module search index
   const searchHits = useMemo<SearchHit[]>(() => {
@@ -477,7 +554,7 @@ function OrthoClinicInner() {
       openLocalPatient(notif.localPatientId);
       return;
     }
-    if (notif.patientId && canAccessView(activeRole, 'patients')) {
+    if (notif.patientId && notif.canOpenPatient !== false && canAccessView(activeRole, 'patients')) {
       openPatient(notif.patientId);
       return;
     }
@@ -493,11 +570,16 @@ function OrthoClinicInner() {
       connected={connected}
       loading={loading}
       syncedAt={clinicData?.syncedAt}
-      onRefresh={() => void loadData(true)}
+      onRefresh={() => { void loadData(true); void loadPersistentAlerts(); }}
       notifications={notifications}
-      readNotificationIds={readNotificationIds}
-      onMarkRead={markNotificationRead}
-      onMarkAllRead={markAllNotificationsRead}
+      readNotificationIds={Array.from(
+        new Set([
+          ...readNotificationIds,
+          ...persistentNotifications.filter((p) => p.isRead).map((p) => p.eventId),
+        ])
+      )}
+      onMarkRead={handleMarkNotificationRead}
+      onMarkAllRead={handleMarkAllNotificationsRead}
       onSelectNotification={handleSelectNotification}
       searchHits={searchHits}
       onSelectSearchHit={handleSelectSearchHit}
@@ -600,6 +682,7 @@ function OrthoClinicInner() {
               ? undefined
               : async () => {
                   await loadData(true);
+                  await loadPersistentAlerts();
                 }
           }
         />
