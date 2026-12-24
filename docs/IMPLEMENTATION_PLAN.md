@@ -14,3 +14,31 @@ Preserve the current React/Vite + TypeScript + API architecture and existing wor
 
 ## Validation gates
 Build and lint/typecheck pass; no secrets committed; synthetic data only; KPI calculations match source; dashboard/digest use same source; workflow tests recorded without replacing live workflows; reports remain on HOLD; all claims are backed by tests or evidence.
+
+
+## Execution status — 24 December 2026
+
+### Implemented on the feature branch
+- Consultation output now has explicit fields for contradicting/not-documented features and medication/allergy safety checks.
+- Aggregate AI snapshot suppresses small groups and excludes case-level identifiers, dates and red-flag narratives.
+- Reports UI includes referral draft display/print sections; server fetch range extended to columns A:V.
+- SOAP draft now includes a dry-run path, source-bound referral draft fields, and an Automation_Run_Log success entry.
+- Daily Digest draft now targets the audited external 43-case workbook and correct source columns (diagnosis D, encounter date E, red-flag status G, details J); emails contain aggregate counts rather than case-level details. A dry-run path was added.
+- SOAP and Weekly Guideline Watch drafts changed from `premium/auto` to `standard/auto`; this selects the standard tier but account-level cost/availability must still be verified before publishing.
+- Added CI workflow for TypeScript type-check and Vite build; the first CI attempt failed at Node setup because npm cache was configured without a lockfile. Cache configuration was removed; a subsequent run has not yet been observed.
+- Added submission docs for referral schema, subscriptions, bias/privacy incidents, demo runbook and tool justification.
+
+### Tested
+- SOAP dry-run test passed for synthetic case ORTHO-003. It found the matching synthetic patient intake and returned referral/red-flag field presence. The dry-run did not call AI, send email or write to Sheets.
+- Daily Digest dry-run failed at the initial Google Sheets read with `Requested entity was not found`. Google Drive can find the external workbook under the connected account, but the Google Sheets action cannot read it. Do not publish the draft until this connector/permission issue is resolved and the dry-run passes.
+
+### Still blocked / not complete
+- Add `Referral_Status`, `Referral_Draft`, and `Referral_QA` headers in row 1 of `SOAP_Reports` columns T:V before publishing the SOAP draft.
+- Resolve Google Sheets connector access to the external 43-case workbook.
+- Verify `standard/auto` model entitlement/cost in the user's Zapier account; do not assume the label guarantees zero cost.
+- Add a verified subscription lifecycle and secure sign-up/unsubscribe endpoint. The current document is a design contract, not a live subscription feature.
+- Add authenticated server-side RBAC before any real clinician sign-off; the current sign-off remains synthetic demo-only.
+- Complete a full build/typecheck and end-to-end run, and validate KPI formulas against live header names.
+- Verify Phase 1 evidence source links and clinical localization with qualified reviewers; preserve historical score and do not invent raw outputs.
+
+No published workflow has been changed. No draft has been published. No merge or deployment has occurred.
